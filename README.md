@@ -5,6 +5,7 @@ Android aplikacija za praćenje prehrane, napravljena po uzoru na MacroFactor.
 - **Dnevnik hrane**: obroci, ugrađena baza osnovnih namirnica, pretraga proizvoda iz trgovina (Open Food Facts), brzi unos, vlastite namirnice i recepti, kopiranje prethodnog dana.
 - **Skener barkoda** koji pamti: svaki pronađeni ili ručno upisani proizvod sprema se na mobitel i poslije se prepoznaje i bez interneta.
 - **AI unos** (vlastiti API ključ: Google Gemini besplatno ili Claude): fotografija obroka, opis obroka riječima i čitanje deklaracija.
+- **Brza pića**: gumbi + i − za pića koja često piješ (zadano Hidra ISO, Coca-Cola Zero i pivo; popis se može urediti) te zaseban dio za vodu s dnevnim ciljem.
 - **Nutrijenti**: kalorije, proteini, ugljikohidrati, šećeri, masti, zasićene masti, vlakna i sol.
 - **Trend težine**: dnevna vaganja izglađena u trend.
 - **Prilagodljiva potrošnja (TDEE)**: procjena koliko stvarno trošiš, izračunata iz unosa hrane i promjene težine.

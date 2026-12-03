@@ -214,6 +214,7 @@ window.BASE_FOODS = [
   ['Proteinska pločica', 360, 32, 35, 11, 8, 'kom:60', 8, 5, 0.5],
   // Pića (na 100 ml)
   ['Coca-Cola', 42, 0, 10.6, 0, 0, 'limenka:330;boca:500', 10.6, 0, 0],
+  ['Hidra ISO', 22, 0.1, 4.6, 0.1, 0, 'boca:500;limenka:330', 3.8, 0.1, 0.1],
   ['Coca-Cola Zero', 0.3, 0, 0, 0, 0, 'limenka:330;boca:500', 0, 0, 0],
   ['Sok od naranče 100%', 45, 0.7, 10.4, 0.2, 0.2, 'čaša:250', 8.4, 0, 0],
   ['Ledeni čaj', 28, 0, 7, 0, 0, 'boca:500', 7, 0, 0],

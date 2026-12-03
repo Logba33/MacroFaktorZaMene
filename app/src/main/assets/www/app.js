@@ -20,7 +20,8 @@ const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ
 const slug = s => norm(s).replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const mean = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
 
-const MEALS = ['Doručak', 'Ručak', 'Večera', 'Užina'];
+const MEALS = ['Doručak', 'Ručak', 'Večera', 'Užina', 'Pića'];
+const DRINKS_MEAL = 4;
 const WD = ['nedjelja', 'ponedjeljak', 'utorak', 'srijeda', 'četvrtak', 'petak', 'subota'];
 const WDS = ['ned', 'pon', 'uto', 'sri', 'čet', 'pet', 'sub'];
 const MON = ['sij', 'velj', 'ožu', 'tra', 'svi', 'lip', 'srp', 'kol', 'ruj', 'lis', 'stu', 'pro'];
@@ -47,6 +48,7 @@ const ICON = {
   img: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 16l5-5 4 4 2-2 5 5"/><circle cx="15.5" cy="9" r="1.3"/></svg>',
   text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v10H9l-4 4z"/><path d="M9 9h6M9 12h4"/></svg>',
   spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>',
+  edit: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M9 7V4h6v3"/></svg>'
 };
 
@@ -124,6 +126,7 @@ function getDay(d, create) { let x = S.days[d]; if (!x && create) x = S.days[d] 
 function qtyLabel(e) {
   if (!e.per) return 'Brzi unos';
   if (!e.unit || e.unit === 'g') return fg(e.qty) + ' g';
+  if (e.unit === 'ml') return fg(e.qty) + ' ml';
   return fg(e.qty) + ' ' + e.unit + ' · ' + fg(e.grams) + ' g';
 }
 function srcTag(f) { return f.src === 'recipe' ? '<span class="tag">Recept</span>' : f.src === 'my' ? '<span class="tag">Moje</span>' : f.src === 'off' ? '<span class="tag">OFF</span>' : f.src === 'ai' ? '<span class="tag">AI</span>' : ''; }
@@ -390,7 +393,9 @@ function renderDiary() {
     '<div class="mac">' + macroCell('Proteini', 'p', tot.p, tg && tg.p) + macroCell('Ugljikohidrati', 'c', tot.c, tg && tg.c) + macroCell('Masti', 'f', tot.f, tg && tg.f) + '</div>' +
     nutriBlock(tot, tk) + '</section>';
   h += '<button class="card wrow" data-a="weight"><span class="wl">Težina</span>' + (row && row.trend != null ? '<span class="wt">trend ' + f1(row.trend) + '</span>' : '') + '<span class="wv">' + (day.weight != null ? f1(day.weight) + ' kg' : '<em>Upiši težinu</em>') + '</span></button>';
+  h += waterCard(day) + drinksCard(day);
   MEALS.forEach((m, i) => {
+    if (i === DRINKS_MEAL) return;
     const es = day.entries.filter(e => (e.meal | 0) === i); const s = sumE(es);
     h += '<section class="card meal"><div class="mh"><b>' + m + '</b><span>' + (es.length ? f0(s.kcal) + ' kcal · P ' + f0(s.p) + ' · UH ' + f0(s.c) + ' · M ' + f0(s.f) : '') + '</span><button class="ib add" data-a="add" data-m="' + i + '" aria-label="Dodaj: ' + m + '">' + ICON.plus + '</button></div>' + es.map(entryRow).join('') + '</section>';
   });
@@ -400,6 +405,98 @@ function renderDiary() {
   $('#datePick', v).addEventListener('change', e => { if (e.target.value) { cur = e.target.value; renderDiary(); } });
   $('#incTog', v).addEventListener('change', e => { getDay(cur, true).incomplete = e.target.checked; save(); });
 }
+/* ---------- Voda i brza pića ---------- */
+const fl = ml => String(Math.round(ml / 10) / 100).replace('.', ',');
+function waterGoal() {
+  if (S.waterGoal > 0) return S.waterGoal;
+  const W = latest().W || 75;
+  return Math.min(4000, Math.max(1500, Math.round(W * 35 / 250) * 250));
+}
+function waterCard(day) {
+  const ml = +day.water || 0, goal = waterGoal(), pct = Math.min(100, ml / goal * 100);
+  return '<section class="card water"><div class="hdr"><h3>Voda</h3><button class="lnkb" data-a="waterGoal" aria-label="Promijeni dnevni cilj vode"><b>' + fl(ml) + '</b> / ' + fl(goal) + ' l</button></div>' +
+    '<div class="bar wb"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
+    '<div class="wbtns"><button class="btn ghost" data-a="water" data-ml="-250" aria-label="Oduzmi 250 ml"' + (ml > 0 ? '' : ' disabled') + '>−</button>' +
+    '<button class="btn" data-a="water" data-ml="250">+ čaša <small>0,25 l</small></button><button class="btn" data-a="water" data-ml="500">+ boca <small>0,5 l</small></button></div></section>';
+}
+function drinkFood(dr) { return { id: dr.ref || ('drink:' + dr.id), name: dr.name, brand: '', src: dr.src || 'base', per: dr.per, units: [] }; }
+function drinksCard(day) {
+  const es = day.entries.filter(e => (e.meal | 0) === DRINKS_MEAL), t = sumE(es);
+  const tiles = (S.drinks || []).map(dr => {
+    const n = es.filter(e => e.drink === dr.id).length;
+    return '<div class="dt' + (n ? ' on' : '') + '"><b>' + esc(dr.name) + '</b><small>' + fl(dr.ml) + ' l · ' + f0(macros(dr.per, dr.ml).kcal) + ' kcal</small>' +
+      '<div class="dc"><button class="dbtn" data-a="drink" data-id="' + esc(dr.id) + '" data-d="-1" aria-label="Manje: ' + esc(dr.name) + '"' + (n ? '' : ' disabled') + '>−</button><span>' + n + '</span>' +
+      '<button class="dbtn plus" data-a="drink" data-id="' + esc(dr.id) + '" data-d="1" aria-label="Još jedno: ' + esc(dr.name) + '">+</button></div></div>';
+  }).join('');
+  return '<section class="card meal drinks"><div class="mh"><b>Pića</b><span>' + (es.length ? f0(t.kcal) + ' kcal' + (t.sug >= 1 ? ' · šećeri ' + f0(t.sug) + ' g' : '') : '') + '</span>' +
+    '<button class="ib" data-a="editDrinks" aria-label="Uredi brza pića">' + ICON.edit + '</button><button class="ib add" data-a="add" data-m="' + DRINKS_MEAL + '" aria-label="Dodaj drugo piće">' + ICON.plus + '</button></div>' +
+    (tiles ? '<div class="dgrid">' + tiles + '</div>' : '<p class="empty">Dodaj pića koja često piješ (olovka gore desno).</p>') +
+    es.filter(e => !e.drink).map(entryRow).join('') + '</section>';
+}
+function drinkTap(id, dir) {
+  const dr = (S.drinks || []).find(x => x.id === id); if (!dr) return;
+  const dd = getDay(cur, true);
+  if (dir > 0) {
+    const e = entryFrom(drinkFood(dr), dr.ml, 'ml', DRINKS_MEAL); e.drink = dr.id;
+    dd.entries.push(e);
+  } else {
+    for (let i = dd.entries.length - 1; i >= 0; i--) if (dd.entries[i].drink === dr.id) { dd.entries.splice(i, 1); break; }
+  }
+  save(); renderDiary();
+}
+function openWaterGoal() {
+  const auto = !(S.waterGoal > 0);
+  const el = sheet({
+    title: 'Dnevni cilj vode',
+    body: chipsHTML('wg', [['0', 'Automatski'], ['1500', '1,5 l'], ['2000', '2 l'], ['2500', '2,5 l'], ['3000', '3 l'], ['3500', '3,5 l'], ['4000', '4 l']], auto ? '0' : String(S.waterGoal)) +
+      '<label class="f" for="wgIn">Ili upiši (litre)</label><input class="in" id="wgIn" inputmode="decimal" placeholder="npr. 2,75" value="' + (auto ? '' : esc(fl(S.waterGoal))) + '">' +
+      '<p class="info" style="margin-top:12px">Automatski cilj je 35 ml po kilogramu tjelesne mase, trenutno ' + fl(auto ? waterGoal() : Math.min(4000, Math.max(1500, Math.round((latest().W || 75) * 35 / 250) * 250))) + ' l. Kad je vruće ili puno treniraš, treba ti i više. Ovdje se broji samo čista voda, a ostala pića upisuješ ispod, u Pićima.</p>',
+    foot: '<button class="btn" data-s="no">Odustani</button><button class="btn pri" data-s="ok">Spremi</button>'
+  });
+  let pick = auto ? 0 : S.waterGoal;
+  wireChips(el, (n, v) => { if (n === 'wg') { pick = +v; $('#wgIn', el).value = pick ? fl(pick) : ''; } });
+  $('#wgIn', el).addEventListener('input', e => { const l = num(e.target.value); pick = l > 0 ? Math.round(l * 1000) : 0; $$('[data-chips="wg"] .chip', el).forEach(c => c.classList.toggle('on', +c.dataset.v === pick)); });
+  onS(el, {
+    no: () => closeSheet(el),
+    ok: () => { if (pick && (pick < 500 || pick > 8000)) { toast('Upiši cilj između 0,5 i 8 litara'); return; } S.waterGoal = pick; save(); closeSheet(el); render(); }
+  });
+}
+function openDrinks() {
+  const list = (S.drinks || []).map(d => Object.assign({}, d));
+  const el = sheet({
+    title: 'Brza pića',
+    body: '<p class="info">Pića s ovog popisa imaju gumbe + i − u dnevniku. Svaki klik na + upiše jednu porciju zadane količine.</p><div id="drl"></div>' +
+      '<button class="btn ghost wide" data-s="add" style="margin-top:12px">' + ICON.plus + ' Dodaj piće</button>',
+    foot: '<button class="btn" data-s="no">Odustani</button><button class="btn pri" data-s="ok">Spremi</button>'
+  });
+  function draw() {
+    $('#drl', el).innerHTML = list.length ? list.map((d, i) => '<div class="drow"><span class="nm"><b>' + esc(d.name) + '</b><small>' + f0(d.per.kcal) + ' kcal na 100 ml · ' + f0(macros(d.per, d.ml).kcal) + ' kcal po porciji</small></span>' +
+      '<input class="gi" inputmode="decimal" data-i="' + i + '" value="' + esc(fg(d.ml)) + '" aria-label="Količina u ml"><span class="gu">ml</span>' +
+      '<button class="ib" data-s="rm" data-i="' + i + '" aria-label="Ukloni ' + esc(d.name) + '">' + ICON.x + '</button></div>').join('') : '<p class="empty">Popis je prazan.</p>';
+  }
+  el.addEventListener('input', e => {
+    const t = e.target; if (!t.classList.contains('gi')) return;
+    const v = num(t.value), d = list[+t.dataset.i]; if (!(v > 0) || !d) return;
+    d.ml = r1(v);
+    const sm = t.closest('.drow').querySelector('small');
+    if (sm) sm.textContent = f0(d.per.kcal) + ' kcal na 100 ml · ' + f0(macros(d.per, d.ml).kcal) + ' kcal po porciji';
+  });
+  onS(el, {
+    add: () => openPicker({ title: 'Dodaj brzo piće', pickLabel: 'Dodaj u brza pića', pick: it => { list.push({ id: 'd' + uid(), ref: it.ref, src: it.src, name: it.name, per: it.per, ml: it.grams }); draw(); } }),
+    rm: b => { list.splice(+b.dataset.i, 1); draw(); },
+    no: () => closeSheet(el),
+    ok: () => {
+      $$('.gi', el).forEach(inp => { const v = num(inp.value); if (v > 0) list[+inp.dataset.i].ml = r1(v); });
+      S.drinks = list; save(); closeSheet(el); render(); toast('Brza pića spremljena');
+    }
+  });
+  draw();
+}
+function defaultDrinks() {
+  return ['b:hidra-iso', 'b:coca-cola-zero', 'b:pivo'].map(id => BASE_MAP.get(id)).filter(Boolean)
+    .map(f => ({ id: 'd' + uid(), ref: f.id, src: 'base', name: f.name, per: f.per, ml: 500 }));
+}
+
 function copyPrev() {
   const p = A.addDays(cur, -1), pd = getDay(p);
   if (!pd || !pd.entries.length) { toast('Prethodni dan nema upisane hrane'); return; }
@@ -433,7 +530,7 @@ function openPicker(ctx) {
   const shown = new Map();
   let offRes = null, offQ = '';
   const el = sheet({
-    title: pick ? 'Dodaj sastojak' : MEALS[ctx.meal], full: true,
+    title: pick ? (ctx.title || 'Dodaj sastojak') : MEALS[ctx.meal], full: true,
     body: '<div class="sbox"><input id="q" type="search" placeholder="Pretraži hranu ili proizvod…" autocomplete="off" enterkeyhint="search" aria-label="Pretraži hranu"></div>' +
       '<div class="qa"><button class="qbtn" data-s="scan">' + ICON.scan + '<span>Skeniraj barkod</span></button>' +
       (pick ? '' : '<button class="qbtn" data-s="aiPhoto">' + ICON.cam + '<span>Slikaj obrok</span></button><button class="qbtn" data-s="aiText">' + ICON.text + '<span>Opiši obrok</span></button><button class="qbtn" data-s="quick">' + ICON.bolt + '<span>Brzi unos</span></button>') +
@@ -473,7 +570,7 @@ function openPicker(ctx) {
   }
   let autoT = null;
   function choose(food) {
-    if (pick) openFoodSheet(food, { pick: item => { ctx.pick(item); closeSheet(el); } });
+    if (pick) openFoodSheet(food, { pickLabel: ctx.pickLabel, pick: item => { ctx.pick(item); closeSheet(el); } });
     else openFoodSheet(food, { meal: ctx.meal, date: ctx.date, onAdded: () => { added++; title.textContent = MEALS[ctx.meal] + ' · dodano ' + added; } });
   }
   async function byCode(code) {
@@ -530,7 +627,7 @@ function openFoodSheet(food, o) {
       '<div class="prev" id="prev"></div><p class="prev2" id="prev2"></p>' +
       (o.pick ? '' : '<label class="f">Obrok</label>' + chipsHTML('meal', MEALS.map((m, i) => [i, m]), meal)) +
       (food.src === 'my' || food.src === 'off' ? '<p class="info" style="margin-top:16px"><button class="btn ghost" data-s="editFood">Uredi namirnicu</button></p>' : ''),
-    foot: (edit ? '<button class="btn danger" data-s="del" aria-label="Obriši unos">' + ICON.trash + '</button>' : '') + '<button class="btn pri" data-s="ok">' + (edit ? 'Spremi' : o.pick ? 'Dodaj u recept' : 'Dodaj') + '</button>'
+    foot: (edit ? '<button class="btn danger" data-s="del" aria-label="Obriši unos">' + ICON.trash + '</button>' : '') + '<button class="btn pri" data-s="ok">' + (edit ? 'Spremi' : o.pick ? (o.pickLabel || 'Dodaj u recept') : 'Dodaj') + '</button>'
   });
   const qi = $('#qty', el), pv = $('#prev', el), pv2 = $('#prev2', el);
   function upd() {
@@ -556,7 +653,7 @@ function openFoodSheet(food, o) {
     ok: () => {
       const q = num(qi.value);
       if (!(q > 0)) { toast('Upiši količinu'); qi.focus(); return; }
-      if (o.pick) { const g = gramsFor(food, q, unit); o.pick(Object.assign({ id: uid(), name: food.name, ref: food.id, grams: r1(g), qty: q, unit }, macros(p, g))); closeSheet(el); return; }
+      if (o.pick) { cacheOff(food); save(); const g = gramsFor(food, q, unit); o.pick(Object.assign({ id: uid(), name: food.name, ref: food.id, src: food.src, per: p, grams: r1(g), qty: q, unit }, macros(p, g))); closeSheet(el); return; }
       cacheOff(food);
       const dd = getDay(o.date, true);
       if (edit) {
@@ -1114,6 +1211,13 @@ window.addEventListener('resize', () => { clearTimeout(rsT); rsT = setTimeout(dr
 /* ---------- Trendovi ---------- */
 let range = 90;
 function weekStart(s) { const d = A.parse(s); const wd = (d.getDay() + 6) % 7; return A.addDays(s, -wd); }
+function waterRow() {
+  const t = todayStr(), v = [];
+  for (let i = 0; i < 7; i++) { const d = getDay(A.addDays(t, -i)); if (d && d.water > 0) v.push(+d.water); }
+  if (!v.length) return '';
+  const avg = mean(v), g = waterGoal();
+  return '<div class="mrow w"><span>Voda</span><div class="bar"><i style="width:' + Math.min(100, avg / g * 100).toFixed(1) + '%"></i></div><span class="n">' + fl(avg) + ' / ' + fl(g) + ' l</span></div>';
+}
 function rateCls(rate) {
   if (Math.abs(rate) < 0.05) return 'neutral';
   const g = S.goal.type;
@@ -1160,7 +1264,8 @@ function renderTrends() {
       '<p class="info" style="margin-top:10px">Udio kalorija: proteini ' + f0(ap * 4 / tk * 100) + ' %, UH ' + f0(ac * 4 / tk * 100) + ' %, masti ' + f0(af * 9 / tk * 100) + ' %</p></section>';
     const L = nutLimits(tg.kcal);
     const nr = (k, l, val, ref, isMin) => { const F = k === 'salt' ? fs : f0; return '<div class="mrow ' + k + (!isMin && val > ref ? ' over' : '') + '"><span>' + l + '</span><div class="bar"><i style="width:' + Math.min(100, val / ref * 100).toFixed(1) + '%"></i></div><span class="n">' + F(val) + ' / ' + (isMin ? '' : '≤') + F(ref) + ' g</span></div>'; };
-    h += '<section class="card"><div class="hdr"><h3>Šećeri, vlakna, sol</h3><span class="small mut">prosjek ' + md.length + ' dana</span></div>' + nr('fib', 'Vlakna', av('fib'), L.fib, true) + nr('sug', 'Šećeri', av('sug'), L.sug) + nr('sat', 'Zasićene masti', av('sat'), L.sat) + nr('salt', 'Sol', av('salt'), L.salt) +
+    h += '<section class="card"><div class="hdr"><h3>Šećeri, vlakna, sol, voda</h3><span class="small mut">prosjek ' + md.length + ' dana</span></div>' + nr('fib', 'Vlakna', av('fib'), L.fib, true) + nr('sug', 'Šećeri', av('sug'), L.sug) + nr('sat', 'Zasićene masti', av('sat'), L.sat) + nr('salt', 'Sol', av('salt'), L.salt) +
+      waterRow() +
       '<p class="info" style="margin-top:10px">Vlakna: cilj 14 g na 1000 kcal. Šećeri i zasićene masti: najviše 10 % kalorija. Sol: najviše 5 g dnevno (preporuka WHO-a). Šećeri ovdje uključuju i prirodne šećere iz voća i mlijeka.</p></section>';
   }
   // tjedni pregled
@@ -1368,11 +1473,12 @@ function saveFile(name, mime, data) {
 }
 function csvCell(v) { const s = String(v == null ? '' : v); return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function exportCSV() {
-  const lines = [['datum', 'vrsta', 'obrok', 'naziv', 'marka', 'kolicina', 'jedinica', 'grama', 'kcal', 'proteini', 'ugljikohidrati', 'seceri', 'masti', 'zasicene', 'vlakna', 'sol', 'tezina_kg'].join(';')];
+  const lines = [['datum', 'vrsta', 'obrok', 'naziv', 'marka', 'kolicina', 'jedinica', 'grama', 'kcal', 'proteini', 'ugljikohidrati', 'seceri', 'masti', 'zasicene', 'vlakna', 'sol', 'tezina_kg', 'voda_ml'].join(';')];
   for (const k of Object.keys(S.days).sort()) {
     const d = S.days[k];
-    if (d.weight != null) lines.push([k, 'tezina', '', '', '', '', '', '', '', '', '', '', '', '', '', '', String(d.weight).replace('.', ',')].map(csvCell).join(';'));
-    for (const e of d.entries) lines.push([k, 'hrana', MEALS[e.meal | 0], e.name, e.brand, fg(e.qty), e.unit || '', fg(e.grams), f0(e.kcal), fg(e.p), fg(e.c), fg(e.sug || 0), fg(e.f), fg(e.sat || 0), fg(e.fib || 0), fs(e.salt || 0), ''].map(csvCell).join(';'));
+    if (d.weight != null) lines.push([k, 'tezina', '', '', '', '', '', '', '', '', '', '', '', '', '', '', String(d.weight).replace('.', ','), ''].map(csvCell).join(';'));
+    if (d.water > 0) lines.push([k, 'voda', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', String(d.water)].map(csvCell).join(';'));
+    for (const e of d.entries) lines.push([k, 'hrana', MEALS[e.meal | 0], e.name, e.brand, fg(e.qty), e.unit || '', fg(e.grams), f0(e.kcal), fg(e.p), fg(e.c), fg(e.sug || 0), fg(e.f), fg(e.sat || 0), fg(e.fib || 0), fs(e.salt || 0), '', ''].map(csvCell).join(';'));
   }
   saveFile('makro-dnevnik-' + todayStr() + '.csv', 'text/csv', '﻿' + lines.join('\n'));
 }
@@ -1446,6 +1552,10 @@ const ACT = {
   editE: b => editEntry(cur, b.dataset.id),
   weight: () => openWeight(cur),
   copyPrev,
+  water: b => { const dd = getDay(cur, true); dd.water = Math.max(0, (+dd.water || 0) + (+b.dataset.ml)); save(); renderDiary(); },
+  waterGoal: openWaterGoal,
+  drink: b => drinkTap(b.dataset.id, +b.dataset.d),
+  editDrinks: openDrinks,
   checkin: openCheckin,
   range: b => { range = b.dataset.r === 'all' ? 'all' : +b.dataset.r; renderTrends(); },
   editProgram: openProgram,
@@ -1485,6 +1595,7 @@ window.addEventListener('hashchange', () => { const v = location.hash.slice(1); 
 function boot() {
   while (stack.length) closeSheet();
   MODEL = null; cur = todayStr();
+  if (!Array.isArray(S.drinks)) S.drinks = defaultDrinks();
   if (!S.profile || !S.goal) { renderOnboarding(); return; }
   const o = document.getElementById('onb'); if (o) o.remove();
   const h = location.hash.slice(1);
