@@ -2,7 +2,10 @@
 
 Android aplikacija za praćenje prehrane, napravljena po uzoru na MacroFactor.
 
-- **Dnevnik hrane**: obroci, ugrađena baza osnovnih namirnica, pretraga proizvoda iz trgovina (Open Food Facts), skener barkoda, brzi unos, vlastite namirnice i recepti, kopiranje prethodnog dana.
+- **Dnevnik hrane**: obroci, ugrađena baza osnovnih namirnica, pretraga proizvoda iz trgovina (Open Food Facts), brzi unos, vlastite namirnice i recepti, kopiranje prethodnog dana.
+- **Skener barkoda** koji pamti: svaki pronađeni ili ručno upisani proizvod sprema se na mobitel i poslije se prepoznaje i bez interneta.
+- **AI unos** (vlastiti API ključ: Google Gemini besplatno ili Claude): fotografija obroka, opis obroka riječima i čitanje deklaracija.
+- **Nutrijenti**: kalorije, proteini, ugljikohidrati, šećeri, masti, zasićene masti, vlakna i sol.
 - **Trend težine**: dnevna vaganja izglađena u trend.
 - **Prilagodljiva potrošnja (TDEE)**: procjena koliko stvarno trošiš, izračunata iz unosa hrane i promjene težine.
 - **Tjedni check-in**: novi ciljevi za kalorije i makronutrijente prema odabranom cilju i tempu, ili ručni program.
@@ -15,6 +18,14 @@ Android aplikacija za praćenje prehrane, napravljena po uzoru na MacroFactor.
    (izravna poveznica: `https://github.com/<korisnik>/<repozitorij>/releases/latest/download/Makro.apk`).
 2. Otvori preuzetu datoteku. Android će tražiti dopuštenje za instalaciju iz nepoznatih izvora za preglednik: dopusti.
 3. Ako Play Protect upozori na nepoznatu aplikaciju, odaberi **Ipak instaliraj** (aplikacija nije s Play Storea pa je Google ne poznaje).
+
+## AI ključ
+
+U aplikaciji: Više → AI analiza hrane.
+- **Google Gemini (besplatno)**: ključ na https://aistudio.google.com/apikey. Google podatke iz besplatne razine može koristiti za poboljšanje svojih proizvoda.
+- **Claude**: ključ na https://platform.claude.com (plaća se po korištenju, otprilike 0,1 do 1 cent po fotografiji).
+
+Ključ ostaje samo na mobitelu i ne ulazi u sigurnosnu kopiju.
 
 ## Nova verzija
 

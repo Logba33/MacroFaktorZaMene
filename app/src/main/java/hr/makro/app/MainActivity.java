@@ -2,8 +2,14 @@ package hr.makro.app;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
+import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -13,6 +19,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 
 import com.google.android.gms.common.moduleinstall.ModuleInstall;
@@ -24,21 +31,33 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning;
 
 import org.json.JSONObject;
 
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 
 /**
  * Makro: cijelo sučelje je web aplikacija u assets/www, prikazana u WebViewu.
- * Ova klasa daje joj skener barkoda (Google Code Scanner), spremanje i otvaranje datoteka te tipku natrag.
+ * Ova klasa daje joj skener barkoda (Google Code Scanner), kameru, mrežne zahtjeve (Open Food Facts, AI),
+ * spremanje i otvaranje datoteka te tipku natrag.
  */
 public class MainActivity extends Activity {
     private static final String START_URL = "https://appassets.androidplatform.net/assets/www/index.html";
     private static final int REQ_SAVE = 41;
     private static final int REQ_OPEN = 42;
+    private static final int REQ_CAM = 43;
+    private static final int REQ_GAL = 44;
+    private static final int MAX_SIDE = 1280;
 
     private WebView web;
     private ValueCallback<Uri[]> fileCallback;
     private String pendingSave;
+    private File photoFile;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -154,6 +173,127 @@ public class MainActivity extends Activity {
         public String appVersion() {
             return BuildConfig.VERSION_NAME;
         }
+
+        /** Mrežni zahtjev izvan WebViewa (bez CORS ograničenja). Odgovor ide u window.__onHttp(id, status, tijelo). */
+        @JavascriptInterface
+        public void http(final String id, final String method, final String url, final String headersJson, final String body) {
+            new Thread(() -> {
+                int status = 0;
+                String resp;
+                HttpURLConnection c = null;
+                try {
+                    c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setRequestMethod(method);
+                    c.setConnectTimeout(20000);
+                    c.setReadTimeout(120000);
+                    c.setRequestProperty("User-Agent", "Makro/" + BuildConfig.VERSION_NAME + " (Android; osobna aplikacija)");
+                    JSONObject h = new JSONObject(headersJson == null || headersJson.isEmpty() ? "{}" : headersJson);
+                    Iterator<String> it = h.keys();
+                    while (it.hasNext()) {
+                        String k = it.next();
+                        c.setRequestProperty(k, h.getString(k));
+                    }
+                    if (body != null && !body.isEmpty()) {
+                        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+                        c.setDoOutput(true);
+                        c.setFixedLengthStreamingMode(bytes.length);
+                        try (OutputStream os = c.getOutputStream()) {
+                            os.write(bytes);
+                        }
+                    }
+                    status = c.getResponseCode();
+                    InputStream is = status >= 400 ? c.getErrorStream() : c.getInputStream();
+                    resp = is == null ? "" : readAll(is);
+                } catch (Exception e) {
+                    status = 0;
+                    resp = e.getClass().getSimpleName() + ": " + e.getMessage();
+                } finally {
+                    if (c != null) c.disconnect();
+                }
+                final String code = "window.__onHttp && window.__onHttp(" + q(id) + "," + status + "," + q(resp) + ")";
+                web.post(() -> web.evaluateJavascript(code, null));
+            }).start();
+        }
+
+        /** Fotografija kamerom ili iz galerije; smanjena JPEG slika u base64 ide u window.__onPhoto(b64, greška). */
+        @JavascriptInterface
+        public void photo(final String source) {
+            runOnUiThread(() -> {
+                try {
+                    if ("camera".equals(source)) {
+                        File dir = new File(getCacheDir(), "photos");
+                        if (!dir.exists() && !dir.mkdirs()) throw new Exception("nema mjesta za sliku");
+                        photoFile = new File(dir, "foto.jpg");
+                        if (photoFile.exists()) photoFile.delete();
+                        Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", photoFile);
+                        Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                        i.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+                        i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivityForResult(i, REQ_CAM);
+                    } else {
+                        Intent i = new Intent(Intent.ACTION_GET_CONTENT);
+                        i.addCategory(Intent.CATEGORY_OPENABLE);
+                        i.setType("image/*");
+                        startActivityForResult(Intent.createChooser(i, "Odaberi sliku"), REQ_GAL);
+                    }
+                } catch (Exception e) {
+                    js("__onPhoto", null, "Kamera nije dostupna: " + e.getMessage());
+                }
+            });
+        }
+    }
+
+    private static String readAll(InputStream is) throws Exception {
+        try (InputStream in = is; ByteArrayOutputStream bo = new ByteArrayOutputStream()) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return new String(bo.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private InputStream openImage(Uri uri, File file) throws Exception {
+        return file != null ? new FileInputStream(file) : getContentResolver().openInputStream(uri);
+    }
+
+    private void processPhoto(final Uri uri, final File file) {
+        new Thread(() -> {
+            try {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (InputStream is = openImage(uri, file)) {
+                    BitmapFactory.decodeStream(is, null, bounds);
+                }
+                int longest = Math.max(bounds.outWidth, bounds.outHeight);
+                int sample = 1;
+                while (longest / (sample * 2) >= MAX_SIDE) sample *= 2;
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sample;
+                Bitmap bmp;
+                try (InputStream is = openImage(uri, file)) {
+                    bmp = BitmapFactory.decodeStream(is, null, opts);
+                }
+                if (bmp == null) throw new Exception("slika se ne može pročitati");
+                int rotation = 0;
+                try (InputStream is = openImage(uri, file)) {
+                    int o = new ExifInterface(is).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                    if (o == ExifInterface.ORIENTATION_ROTATE_90) rotation = 90;
+                    else if (o == ExifInterface.ORIENTATION_ROTATE_180) rotation = 180;
+                    else if (o == ExifInterface.ORIENTATION_ROTATE_270) rotation = 270;
+                } catch (Exception ignored) {
+                }
+                float scale = Math.min(1f, (float) MAX_SIDE / Math.max(bmp.getWidth(), bmp.getHeight()));
+                Matrix m = new Matrix();
+                m.postScale(scale, scale);
+                if (rotation != 0) m.postRotate(rotation);
+                Bitmap out = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                out.compress(Bitmap.CompressFormat.JPEG, 82, bo);
+                js("__onPhoto", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP), null);
+            } catch (Exception e) {
+                js("__onPhoto", null, "Slika nije obrađena: " + e.getMessage());
+            }
+        }).start();
     }
 
     @Override
@@ -168,6 +308,12 @@ public class MainActivity extends Activity {
                 fileCallback.onReceiveValue(result);
                 fileCallback = null;
             }
+        } else if (requestCode == REQ_CAM) {
+            if (resultCode == RESULT_OK && photoFile != null && photoFile.length() > 0) processPhoto(null, photoFile);
+            else js("__onPhoto", null, null);
+        } else if (requestCode == REQ_GAL) {
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) processPhoto(data.getData(), null);
+            else js("__onPhoto", null, null);
         } else if (requestCode == REQ_SAVE) {
             String content = pendingSave;
             pendingSave = null;

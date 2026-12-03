@@ -11,6 +11,8 @@ const f1 = n => (n == null || isNaN(n)) ? '–' : r1(n).toFixed(1).replace('.', 
 const f0 = n => (n == null || isNaN(n)) ? '–' : String(Math.round(n));
 const fg = n => { if (n == null || isNaN(n)) return '–'; const v = r1(n); return (Number.isInteger(v) ? String(v) : v.toFixed(1)).replace('.', ','); };
 const fr = n => String(+n).replace('.', ',');
+const f2 = n => String(Math.round(n * 100) / 100).replace('.', ',');
+const fs = n => (n == null || isNaN(n)) ? '–' : (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
 const sgn = (n, f) => (n > 0 ? '+' : n < 0 ? '−' : '±') + f(Math.abs(n));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const todayStr = () => A.ymd(new Date());
@@ -28,6 +30,8 @@ const GOALS = [['lose', 'Smršaviti'], ['maintain', 'Održavati'], ['gain', 'Dob
 const PROT = [['low', 'Umjereno', '1,6 g/kg'], ['mid', 'Visoko', '2,0 g/kg'], ['high', 'Jako visoko', '2,4 g/kg']];
 const DIETS = [['balanced', 'Uravnoteženo'], ['lowfat', 'Nisko masti'], ['lowcarb', 'Nisko UH'], ['keto', 'Keto']];
 const KEY = 'makro.v1';
+const AI_KEY = 'makro.ai';
+const NUTR = ['kcal', 'p', 'c', 'sug', 'f', 'sat', 'fib', 'salt'];
 const OFF = 'https://world.openfoodfacts.org';
 const native = window.AndroidBridge || null;
 
@@ -39,6 +43,10 @@ const ICON = {
   scan: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 8V5h3M20 8V5h-3M4 16v3h3M20 16v3h-3M8 9v6M11 9v6M14 9v6M17 9v6"/></svg>',
   bolt: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg>',
   chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>',
+  cam: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  img: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 16l5-5 4 4 2-2 5 5"/><circle cx="15.5" cy="9" r="1.3"/></svg>',
+  text: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v10H9l-4 4z"/><path d="M9 9h6M9 12h4"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M18.5 15.5l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 7h14M10 11v6M14 11v6M7 7l1 12h8l1-12M9 7V4h6v3"/></svg>'
 };
 
@@ -75,11 +83,14 @@ function guessMeal() { const h = new Date().getHours(); return h < 11 ? 0 : h < 
 
 /* ---------- Namirnice ---------- */
 function parseUnits(u) { return (u || '').split(';').filter(Boolean).map(x => { const i = x.lastIndexOf(':'); return { n: x.slice(0, i), g: +x.slice(i + 1) }; }).filter(x => x.n && x.g > 0); }
-const BASE = (window.BASE_FOODS || []).map(([name, kcal, p, c, f, fib, u]) => ({ id: 'b:' + slug(name), name, brand: '', src: 'base', per: { kcal, p, c: Math.max(0, r1(c - fib)), f, fib }, units: parseUnits(u) }));
+const BASE = (window.BASE_FOODS || []).map(([name, kcal, p, c, f, fib, u, sug, sat, salt]) => {
+  const cn = Math.max(0, r1(c - fib));
+  return { id: 'b:' + slug(name), name, brand: '', src: 'base', per: { kcal, p, c: cn, sug: Math.min(sug || 0, cn), f, sat: sat || 0, fib, salt: salt || 0 }, units: parseUnits(u) };
+});
 const BASE_MAP = new Map(BASE.map(f => [f.id, f]));
 function recipeFood(r) {
-  let g = 0; const t = { kcal: 0, p: 0, c: 0, f: 0, fib: 0 };
-  for (const it of r.items) { g += +it.grams || 0; for (const k in t) t[k] += +it[k] || 0; }
+  let g = 0; const t = {}; for (const k of NUTR) t[k] = 0;
+  for (const it of r.items) { g += +it.grams || 0; for (const k of NUTR) t[k] += +it[k] || 0; }
   const total = num(r.totalG) > 0 ? num(r.totalG) : g;
   const per = {}; for (const k in t) per[k] = total > 0 ? t[k] / total * 100 : 0;
   const sv = Math.max(1, num(r.servings) || 1);
@@ -96,8 +107,9 @@ function gramsFor(food, qty, unit) {
   const u = (food.units || []).find(x => x.n === unit); return u ? qty * u.g : qty;
 }
 function macros(per, g) {
-  const k = g / 100;
-  return { kcal: Math.round(per.kcal * k), p: r1(per.p * k), c: r1(per.c * k), f: r1(per.f * k), fib: r1((per.fib || 0) * k) };
+  const k = g / 100, o = {};
+  for (const n of NUTR) { const v = (+per[n] || 0) * k; o[n] = n === 'kcal' ? Math.round(v) : n === 'salt' ? Math.round(v * 100) / 100 : r1(v); }
+  return o;
 }
 function entryFrom(food, qty, unit, meal) {
   const g = gramsFor(food, qty, unit);
@@ -107,14 +119,14 @@ function foodFromEntry(e) {
   const live = getFood(e.ref);
   return { id: e.ref, name: e.name, brand: e.brand, src: e.src, per: e.per, units: (live && live.units) || e.units || [], barcode: live && live.barcode };
 }
-function sumE(list) { const t = { kcal: 0, p: 0, c: 0, f: 0, fib: 0 }; for (const e of list) for (const k in t) t[k] += +e[k] || 0; return t; }
+function sumE(list) { const t = {}; for (const k of NUTR) t[k] = 0; for (const e of list) for (const k of NUTR) t[k] += +e[k] || 0; return t; }
 function getDay(d, create) { let x = S.days[d]; if (!x && create) x = S.days[d] = { entries: [], weight: null }; return x || null; }
 function qtyLabel(e) {
   if (!e.per) return 'Brzi unos';
   if (!e.unit || e.unit === 'g') return fg(e.qty) + ' g';
   return fg(e.qty) + ' ' + e.unit + ' · ' + fg(e.grams) + ' g';
 }
-function srcTag(f) { return f.src === 'recipe' ? '<span class="tag">Recept</span>' : f.src === 'my' ? '<span class="tag">Moje</span>' : f.src === 'off' ? '<span class="tag">OFF</span>' : ''; }
+function srcTag(f) { return f.src === 'recipe' ? '<span class="tag">Recept</span>' : f.src === 'my' ? '<span class="tag">Moje</span>' : f.src === 'off' ? '<span class="tag">OFF</span>' : f.src === 'ai' ? '<span class="tag">AI</span>' : ''; }
 
 function recentFoods(limit) {
   const seen = new Map(); const t = todayStr();
@@ -152,10 +164,27 @@ function searchLocal(q, limit) {
 }
 
 /* ---------- Open Food Facts ---------- */
+const pendingHttp = new Map(); let httpSeq = 0;
+window.__onHttp = (id, status, body) => { const f = pendingHttp.get(id); if (f) { pendingHttp.delete(id); f(status, body); } };
+function http(method, url, headers, body, ms) {
+  ms = ms || 60000;
+  if (native && native.http) {
+    return new Promise((res, rej) => {
+      const id = 'h' + (++httpSeq);
+      const t = setTimeout(() => { pendingHttp.delete(id); rej({ name: 'AbortError' }); }, ms);
+      pendingHttp.set(id, (status, txt) => { clearTimeout(t); if (!status) rej(new Error(txt || 'network')); else res({ status, body: txt || '' }); });
+      native.http(id, method, url, JSON.stringify(headers || {}), body || '');
+    });
+  }
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+  return fetch(url, { method, headers: headers || {}, body: body || undefined, signal: ctl.signal })
+    .then(async r => ({ status: r.status, body: await r.text() }))
+    .finally(() => clearTimeout(t));
+}
 async function fetchJ(url, ms) {
-  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms || 15000);
-  try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); }
-  finally { clearTimeout(t); }
+  const r = await http('GET', url, {}, null, ms || 15000);
+  if (r.status >= 400) throw new Error('HTTP ' + r.status);
+  return JSON.parse(r.body);
 }
 function netMsg(e) {
   if (!navigator.onLine) return 'Nema internetske veze.';
@@ -175,7 +204,8 @@ function offToFood(p) {
   const sq = num(p.serving_quantity);
   if (isFinite(sq) && sq > 0) units.push({ n: 'porcija', g: r1(sq) });
   const code = String(p.code || '').replace(/[^0-9]/g, '');
-  return { id: 'off:' + code, name, brand: String(p.brands || '').split(',')[0].trim(), barcode: code, src: 'off', per: { kcal: r1(kcal), p: r1(v('proteins_100g')), c: r1(v('carbohydrates_100g')), f: r1(v('fat_100g')), fib: r1(v('fiber_100g')) }, units };
+  const salt = n.salt_100g != null && n.salt_100g !== '' ? v('salt_100g') : v('sodium_100g') * 2.5;
+  return { id: 'off:' + code, name, brand: String(p.brands || '').split(',')[0].trim(), barcode: code, src: 'off', per: { kcal: r1(kcal), p: r1(v('proteins_100g')), c: r1(v('carbohydrates_100g')), sug: r1(v('sugars_100g')), f: r1(v('fat_100g')), sat: r1(v('saturated-fat_100g')), fib: r1(v('fiber_100g')), salt: Math.round(salt * 100) / 100 }, units };
 }
 const FIELDS = 'code,product_name,product_name_hr,brands,nutriments,serving_quantity';
 async function offProduct(code) {
@@ -334,6 +364,15 @@ function macroCell(lbl, k, v, t) {
   const pct = t ? Math.min(100, v / t * 100) : 0;
   return '<div class="mc ' + k + '"><span class="ml">' + lbl + '</span><span class="mv"><b>' + f0(v) + '</b> / ' + (t != null ? f0(t) : '–') + ' g</span><div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div>';
 }
+function nutLimits(tk) { tk = tk || 2000; return { fib: Math.round(tk / 1000 * 14), sug: Math.round(tk * 0.1 / 4), sat: Math.round(tk * 0.1 / 9), salt: 5 }; }
+function nutriBlock(t, tk) {
+  const L = nutLimits(tk);
+  const cell = (k, l, v, ref, isMin) => {
+    const pct = ref ? Math.min(100, v / ref * 100) : 0, over = !isMin && v > ref, F = k === 'salt' ? fs : f0;
+    return '<div class="nc ' + k + (over ? ' over' : '') + '"><span>' + l + '</span><b>' + F(v) + '</b><small> / ' + (isMin ? '' : '≤') + F(ref) + ' g</small><div class="bar"><i style="width:' + pct.toFixed(1) + '%"></i></div></div>';
+  };
+  return '<div class="nut">' + cell('fib', 'Vlakna', t.fib, L.fib, true) + cell('sug', 'Šećeri', t.sug, L.sug) + cell('sat', 'Zasićene', t.sat, L.sat) + cell('salt', 'Sol', t.salt, L.salt) + '</div>';
+}
 function entryRow(e) {
   return '<button class="row" data-a="editE" data-id="' + esc(e.id) + '"><span class="nm"><b>' + esc(e.name) + '</b><small>' + esc((e.brand ? e.brand + ' · ' : '') + qtyLabel(e)) + '</small></span><span class="kc">' + f0(e.kcal) + '</span></button>';
 }
@@ -349,7 +388,7 @@ function renderDiary() {
     '<div class="sumr"><div><b>' + f0(tot.kcal) + '</b><span>pojedeno</span></div><div><b>' + f0(tk) + '</b><span>cilj</span></div></div></div>' +
     '<div class="bar kc"><i style="width:' + pct.toFixed(1) + '%"></i></div>' +
     '<div class="mac">' + macroCell('Proteini', 'p', tot.p, tg && tg.p) + macroCell('Ugljikohidrati', 'c', tot.c, tg && tg.c) + macroCell('Masti', 'f', tot.f, tg && tg.f) + '</div>' +
-    '<div class="fib">Vlakna ' + fg(tot.fib) + ' g</div></section>';
+    nutriBlock(tot, tk) + '</section>';
   h += '<button class="card wrow" data-a="weight"><span class="wl">Težina</span>' + (row && row.trend != null ? '<span class="wt">trend ' + f1(row.trend) + '</span>' : '') + '<span class="wv">' + (day.weight != null ? f1(day.weight) + ' kg' : '<em>Upiši težinu</em>') + '</span></button>';
   MEALS.forEach((m, i) => {
     const es = day.entries.filter(e => (e.meal | 0) === i); const s = sumE(es);
@@ -397,9 +436,8 @@ function openPicker(ctx) {
     title: pick ? 'Dodaj sastojak' : MEALS[ctx.meal], full: true,
     body: '<div class="sbox"><input id="q" type="search" placeholder="Pretraži hranu ili proizvod…" autocomplete="off" enterkeyhint="search" aria-label="Pretraži hranu"></div>' +
       '<div class="qa"><button class="qbtn" data-s="scan">' + ICON.scan + '<span>Skeniraj barkod</span></button>' +
-      (pick ? '' : '<button class="qbtn" data-s="quick">' + ICON.bolt + '<span>Brzi unos</span></button>') +
-      '<button class="qbtn" data-s="new">' + ICON.plus + '<span>Nova namirnica</span></button></div>' +
-      '<div class="qa2"><button class="txtb" data-s="code">Upiši barkod ručno</button></div><div id="res"></div>'
+      (pick ? '' : '<button class="qbtn" data-s="aiPhoto">' + ICON.cam + '<span>Slikaj obrok</span></button><button class="qbtn" data-s="aiText">' + ICON.text + '<span>Opiši obrok</span></button><button class="qbtn" data-s="quick">' + ICON.bolt + '<span>Brzi unos</span></button>') +
+      '<button class="qbtn" data-s="new">' + ICON.plus + '<span>Nova namirnica</span></button><button class="qbtn" data-s="code">' + ICON.scan + '<span>Upiši barkod</span></button></div><div id="res"></div>'
   });
   const q = $('#q', el), res = $('#res', el), title = $('.sh-head h2', el);
   const reg = list => { for (const f of list) shown.set(f.id, f); return list.map(foodRow).join(''); };
@@ -443,13 +481,9 @@ function openPicker(ctx) {
     if (code.length < 6) { if (code) toast('Barkod nije ispravan'); return; }
     const local = S.foods.find(f => f.barcode === code);
     if (local) { choose(local); return; }
-    toast('Tražim proizvod ' + code + '…');
-    let food = null;
-    try { food = await offProduct(code); } catch (e) { toast(netMsg(e)); return; }
-    if (food) { choose(food); return; }
-    if (await confirmDlg('Proizvod nije pronađen', 'Barkod ' + code + ' nije u bazi Open Food Facts. Želiš li ga sam upisati s deklaracije? Sljedeći put će ga skener odmah prepoznati.', 'Upiši proizvod')) {
-      openFoodEditor(null, { barcode: code, after: f => choose(f) });
-    }
+    const r = await lookupOnline(code);
+    if (r && r.id) { choose(r); return; }
+    unknownBarcode(code, r && r.offline, f => choose(f));
   }
   q.addEventListener('input', () => {
     draw(); clearTimeout(autoT);
@@ -463,8 +497,11 @@ function openPicker(ctx) {
     scan: async () => { const c = await scanBarcode(); if (c) byCode(c); },
     code: async () => { const c = await askText('Upiši barkod', 'Broj ispod crtica na ambalaži', 'numeric'); if (c) byCode(c); },
     quick: () => openQuick({ meal: ctx.meal, date: ctx.date, onAdded: () => { added++; title.textContent = MEALS[ctx.meal] + ' · dodano ' + added; } }),
-    new: () => openFoodEditor(null, { name: q.value.trim(), after: f => choose(f) })
+    new: () => openFoodEditor(null, { name: q.value.trim(), after: f => choose(f) }),
+    aiPhoto: () => openAIMeal(ctx, 'photo', onAdded),
+    aiText: () => openAIMeal(ctx, 'text', onAdded)
   });
+  function onAdded(n) { added += n || 1; title.textContent = MEALS[ctx.meal] + ' · dodano ' + added; }
   draw();
   if (ctx.scan) setTimeout(() => $('[data-s="scan"]', el).click(), 350);
 }
@@ -490,16 +527,17 @@ function openFoodSheet(food, o) {
     body: '<p class="info">' + esc(food.brand ? food.brand + ' · ' : '') + 'na 100 g: ' + f0(p.kcal) + ' kcal · P ' + fg(p.p) + ' · UH ' + fg(p.c) + ' · M ' + fg(p.f) + (p.fib ? ' · vlakna ' + fg(p.fib) : '') + '</p>' +
       '<div class="amt"><input id="qty" inputmode="decimal" value="' + esc(fg(qty)) + '" aria-label="Količina">' +
       chipsHTML('unit', units.map(u => [u.n, u.n, u.n === 'g' ? '' : fg(u.g) + ' g']), unit) + '</div>' +
-      '<div class="prev" id="prev"></div>' +
+      '<div class="prev" id="prev"></div><p class="prev2" id="prev2"></p>' +
       (o.pick ? '' : '<label class="f">Obrok</label>' + chipsHTML('meal', MEALS.map((m, i) => [i, m]), meal)) +
       (food.src === 'my' || food.src === 'off' ? '<p class="info" style="margin-top:16px"><button class="btn ghost" data-s="editFood">Uredi namirnicu</button></p>' : ''),
     foot: (edit ? '<button class="btn danger" data-s="del" aria-label="Obriši unos">' + ICON.trash + '</button>' : '') + '<button class="btn pri" data-s="ok">' + (edit ? 'Spremi' : o.pick ? 'Dodaj u recept' : 'Dodaj') + '</button>'
   });
-  const qi = $('#qty', el), pv = $('#prev', el);
+  const qi = $('#qty', el), pv = $('#prev', el), pv2 = $('#prev2', el);
   function upd() {
     const q = num(qi.value);
     const m = macros(p, gramsFor(food, q > 0 ? q : 0, unit));
     pv.innerHTML = '<div><b>' + f0(m.kcal) + '</b><span>kcal</span></div><div class="p"><b>' + fg(m.p) + '</b><span>proteini</span></div><div class="c"><b>' + fg(m.c) + '</b><span>UH</span></div><div class="f"><b>' + fg(m.f) + '</b><span>masti</span></div>';
+    pv2.textContent = 'Šećeri ' + fg(m.sug) + ' g · zasićene ' + fg(m.sat) + ' g · vlakna ' + fg(m.fib) + ' g · sol ' + fs(m.salt) + ' g';
   }
   wireChips(el, (name, v) => {
     if (name === 'unit') {
@@ -546,6 +584,7 @@ function openQuick(o) {
     body: '<label class="f" for="qN">Naziv (neobavezno)</label><input class="in" id="qN" value="' + esc(e && e.name !== 'Brzi unos' ? e.name : '') + '" placeholder="npr. Ručak u restoranu">' +
       '<label class="f" for="qK">Kalorije (kcal)</label><input class="in" id="qK" inputmode="decimal" value="' + v('kcal') + '" placeholder="izračunat će se iz makrosa ako ostaviš prazno">' +
       '<div class="row2"><div><label class="f" for="qP">Proteini (g)</label><input class="in" id="qP" inputmode="decimal" value="' + v('p') + '"></div><div><label class="f" for="qC">UH (g)</label><input class="in" id="qC" inputmode="decimal" value="' + v('c') + '"></div><div><label class="f" for="qF">Masti (g)</label><input class="in" id="qF" inputmode="decimal" value="' + v('f') + '"></div></div>' +
+      '<div class="row2"><div><label class="f" for="qS">Šećeri (g)</label><input class="in" id="qS" inputmode="decimal" value="' + v('sug') + '"></div><div><label class="f" for="qV">Vlakna (g)</label><input class="in" id="qV" inputmode="decimal" value="' + v('fib') + '"></div></div>' +
       '<label class="f">Obrok</label>' + chipsHTML('meal', MEALS.map((m, i) => [i, m]), meal),
     foot: (e ? '<button class="btn danger" data-s="del" aria-label="Obriši unos">' + ICON.trash + '</button>' : '') + '<button class="btn pri" data-s="ok">' + (e ? 'Spremi' : 'Dodaj') + '</button>'
   });
@@ -556,7 +595,7 @@ function openQuick(o) {
       const p = g('#qP'), c = g('#qC'), f = g('#qF');
       let kcal = g('#qK'); if (!kcal) kcal = p * 4 + c * 4 + f * 9;
       if (!(kcal > 0)) { toast('Upiši kalorije ili makronutrijente'); return; }
-      const ne = { id: e ? e.id : uid(), meal, ref: null, src: 'quick', name: $('#qN', el).value.trim() || 'Brzi unos', brand: '', qty: 1, unit: '', grams: 0, per: null, units: [], kcal: Math.round(kcal), p: r1(p), c: r1(c), f: r1(f), fib: 0 };
+      const ne = { id: e ? e.id : uid(), meal, ref: null, src: 'quick', name: $('#qN', el).value.trim() || 'Brzi unos', brand: '', qty: 1, unit: '', grams: 0, per: null, units: [], kcal: Math.round(kcal), p: r1(p), c: r1(c), sug: r1(g('#qS')), f: r1(f), sat: 0, fib: r1(g('#qV')), salt: 0 };
       const dd = getDay(o.date, true);
       const i = e ? dd.entries.findIndex(x => x.id === e.id) : -1;
       if (i >= 0) dd.entries[i] = ne; else dd.entries.push(ne);
@@ -567,34 +606,313 @@ function openQuick(o) {
   });
 }
 
+async function lookupOnline(code) {
+  toast('Tražim proizvod ' + code + '…');
+  try {
+    const f = await offProduct(code);
+    if (f) { cacheOff(f); save(); return f; }
+    return null;
+  } catch (e) { return { offline: true }; }
+}
+async function unknownBarcode(code, offline, after) {
+  const k = await choiceDlg(offline ? 'Nema veze s bazom proizvoda' : 'Proizvod nije pronađen',
+    'Barkod ' + code + (offline ? ' još nije spremljen na mobitelu, a online baza trenutno nije dostupna.' : ' nije u bazi Open Food Facts.') + ' Upiši ga jednom i aplikacija će ga zauvijek prepoznati, i bez interneta.',
+    [['label', 'Slikaj deklaraciju (AI)'], ['manual', 'Upiši ručno']]);
+  if (k) openFoodEditor(null, { barcode: code, autoLabel: k === 'label' ? 'camera' : null, after });
+}
+function choiceDlg(title, text, opts) {
+  return new Promise(res => {
+    let val = null;
+    const el = sheet({ title, body: '<p class="mut">' + esc(text) + '</p><div class="stackb">' + opts.map((o, i) => '<button class="btn ' + (i ? '' : 'pri') + ' wide" data-s="c" data-k="' + esc(o[0]) + '">' + esc(o[1]) + '</button>').join('') + '</div>', onClose: () => res(val) });
+    onS(el, { c: b => { val = b.dataset.k; closeSheet(el); } });
+  });
+}
+
+/* ---------- Fotografije ---------- */
+function getPhoto(source) {
+  if (native && native.photo) {
+    return new Promise(res => {
+      window.__onPhoto = (b64, err) => { window.__onPhoto = null; if (err) toast(err); res(b64 || null); };
+      try { native.photo(source); } catch (e) { window.__onPhoto = null; res(null); }
+    });
+  }
+  return new Promise(res => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+    if (source === 'camera') inp.setAttribute('capture', 'environment');
+    inp.addEventListener('change', async () => {
+      const f = inp.files && inp.files[0]; if (!f) { res(null); return; }
+      try { res(await downscale(f)); } catch (e) { toast('Slika se ne može otvoriti'); res(null); }
+    });
+    inp.click();
+  });
+}
+async function downscale(file) {
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.82).split(',')[1];
+}
+
+/* ---------- AI (Google Gemini ili Claude, s korisnikovim ključem) ---------- */
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'];
+function aiCfg() {
+  let c = {};
+  try { c = JSON.parse(localStorage.getItem(AI_KEY) || '{}') || {}; } catch (e) { c = {}; }
+  return { provider: c.provider === 'claude' ? 'claude' : 'gemini', keys: Object.assign({ gemini: '', claude: '' }, c.keys || {}), claudeModel: c.claudeModel || 'claude-haiku-5-5', geminiModel: c.geminiModel || '' };
+}
+function aiKey(c) { c = c || aiCfg(); return (c.keys[c.provider] || '').trim(); }
+function setAiCfg(c) { try { localStorage.setItem(AI_KEY, JSON.stringify(c)); } catch (e) { toast('Ključ nije spremljen'); } }
+function aiErr(status, body) {
+  let msg = '';
+  try { const j = JSON.parse(body); msg = (j.error && (j.error.message || j.error.type)) || ''; } catch (e) { msg = ''; }
+  const err = new Error(msg || ('HTTP ' + status)); err.status = status; return err;
+}
+function aiErrMsg(e) {
+  if (!e) return 'AI analiza nije uspjela.';
+  if (e.code === 'nokey') return 'Prvo upiši API ključ (Više → AI analiza hrane).';
+  if (e.code === 'parse') return 'AI je vratio neočekivan odgovor. Pokušaj ponovno.';
+  if (e.name === 'AbortError') return 'AI predugo ne odgovara. Pokušaj ponovno.';
+  const m = String(e.message || '');
+  if (e.status === 401 || e.status === 403 || /api[ _-]?key/i.test(m)) return 'API ključ nije ispravan. Provjeri ga u Više → AI analiza hrane.';
+  if (e.status === 429) return 'Dosegnuto je ograničenje zahtjeva. Pričekaj minutu pa pokušaj ponovno.';
+  if (e.status === 402 || /credit|billing|balance/i.test(m)) return 'Na AI računu nema dovoljno kredita.';
+  if (!e.status) return 'Nema veze s AI servisom. Provjeri internet.';
+  return 'AI greška: ' + m.slice(0, 160);
+}
+function parseAIJson(t) {
+  t = String(t || '').trim().replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '');
+  try { return JSON.parse(t); } catch (e) { /* nastavi */ }
+  const a = t.indexOf('{'), b = t.lastIndexOf('}');
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { /* nastavi */ } }
+  throw { code: 'parse' };
+}
+async function aiCall(prompt, img) {
+  const c = aiCfg(), key = aiKey(c);
+  if (!key) throw { code: 'nokey' };
+  let text = '';
+  if (c.provider === 'claude') {
+    const content = [];
+    if (img) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img } });
+    content.push({ type: 'text', text: prompt });
+    const r = await http('POST', 'https://api.anthropic.com/v1/messages', { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
+      JSON.stringify({ model: c.claudeModel, max_tokens: 2000, messages: [{ role: 'user', content }] }), 120000);
+    if (r.status !== 200) throw aiErr(r.status, r.body);
+    const j = JSON.parse(r.body);
+    text = (j.content || []).filter(x => x.type === 'text').map(x => x.text).join('');
+  } else {
+    const parts = [{ text: prompt }];
+    if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
+    const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } });
+    const models = c.geminiModel ? [c.geminiModel].concat(GEMINI_MODELS.filter(m => m !== c.geminiModel)) : GEMINI_MODELS;
+    let last = null;
+    for (const m of models) {
+      const r = await http('POST', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { 'content-type': 'application/json', 'x-goog-api-key': key }, body, 120000);
+      if (r.status === 200) {
+        const j = JSON.parse(r.body); const cand = (j.candidates || [])[0];
+        text = cand && cand.content ? (cand.content.parts || []).filter(x => !x.thought).map(x => x.text || '').join('') : '';
+        if (!text) { const er = new Error('AI nije vratio odgovor' + (cand && cand.finishReason ? ' (' + cand.finishReason + ')' : '')); er.status = 200; throw er; }
+        if (c.geminiModel !== m) { c.geminiModel = m; setAiCfg(c); }
+        last = null; break;
+      }
+      last = aiErr(r.status, r.body);
+      const modelProblem = r.status === 404 || (r.status === 429 && /limit: 0/i.test(r.body)) || (r.status === 400 && /model/i.test(last.message) && !/api[ _-]?key/i.test(last.message));
+      if (!modelProblem) throw last;
+    }
+    if (last) throw last;
+  }
+  return parseAIJson(text);
+}
+const NUTR_JSON = '"kcal":0,"p":0,"c":0,"sug":0,"f":0,"sat":0,"fib":0,"salt":0';
+const NUTR_HELP = 'kcal = energija u kcal, p = bjelančevine, c = ugljikohidrati BEZ vlakana (kao na EU deklaraciji), sug = od toga šećeri, f = masti, sat = od toga zasićene masti, fib = vlakna, salt = sol; sve u gramima osim kcal.';
+async function aiMeal(img, note) {
+  const prompt = 'Ti si iskusan nutricionist i procjenjuješ obroke za aplikaciju za praćenje prehrane.\n' +
+    (img ? 'Na priloženoj fotografiji je obrok ili hrana. ' : '') +
+    (note ? 'Korisnikov opis: «' + note.slice(0, 600) + '»\n' : '') +
+    'Rastavi obrok na zasebne namirnice ili sastojke (npr. meso, prilog, umak, ulje ili maslac u kojem je pripremljeno ako je to vjerojatno). Za svaku procijeni količinu u gramima (pića: ml ≈ g) i nutritivne vrijednosti ZA TU KOLIČINU, ne na 100 g. ' + NUTR_HELP +
+    ' Koristi uobičajene vrijednosti za hranu u Hrvatskoj. Ako korisnik navede količinu ili marku, drži se toga.\n' +
+    'Odgovori SAMO JSON objektom ovog oblika, bez ikakvog drugog teksta:\n' +
+    '{"items":[{"name":"naziv na hrvatskom","grams":150,' + NUTR_JSON + '}],"note":"jedna kratka rečenica na hrvatskom o tome što je najnesigurnije u procjeni"}\n' +
+    'Ako nema hrane, vrati {"items":[],"note":"kratko objašnjenje"}.';
+  const j = await aiCall(prompt, img);
+  const items = (Array.isArray(j.items) ? j.items : []).map(x => {
+    const g = num(x && x.grams); if (!(g > 0)) return null;
+    const o = { name: String(x.name || 'Namirnica').slice(0, 80), grams: r1(g) };
+    for (const k of NUTR) { const v = num(x[k]); o[k] = isFinite(v) && v >= 0 ? v : 0; }
+    if (!o.kcal) o.kcal = o.p * 4 + o.c * 4 + o.f * 9;
+    o.sug = Math.min(o.sug, o.c); o.sat = Math.min(o.sat, o.f);
+    return o;
+  }).filter(Boolean);
+  return { items, note: j.note ? String(j.note).slice(0, 300) : '' };
+}
+function aiLabel(img) {
+  return aiCall('Na fotografiji je nutritivna deklaracija (tablica hranjivih vrijednosti) i/ili ambalaža prehrambenog proizvoda. Pročitaj vrijednosti NA 100 g ili 100 ml. Ako tablica ima samo vrijednosti po porciji, preračunaj ih na 100 g pomoću veličine porcije. Energiju daj u kcal (ako piše samo kJ, podijeli s 4,184). ' + NUTR_HELP +
+    ' Vrijednost koje nema na deklaraciji postavi na null. Ne izmišljaj brojeve.\nOdgovori SAMO JSON objektom:\n' +
+    '{"name":"naziv proizvoda ako je vidljiv, inače null","brand":"marka ili null","per100":{' + NUTR_JSON + '},"serving_g":null,"barcode":"znamenke barkoda ako su čitljive, inače null"}', img);
+}
+function provInfo(p) {
+  return p === 'claude'
+    ? '<p class="info">Plaća se po korištenju: otprilike 0,1 do 1 cent po fotografiji. Račun i ključ napraviš na <a href="https://platform.claude.com/">platform.claude.com</a> (API keys), a za korištenje treba uplatiti kredit.</p>'
+    : '<p class="info">Besplatna razina dovoljna je za normalno korištenje. Ključ napraviš za minutu na <a href="https://aistudio.google.com/apikey">aistudio.google.com/apikey</a>: prijava Google računom, zatim Create API key. Google podatke iz besplatne razine može koristiti za poboljšanje svojih proizvoda.</p>';
+}
+function openAISetup(after) {
+  const c = aiCfg();
+  const el = sheet({
+    title: 'AI analiza hrane',
+    body: '<label class="f">Servis</label>' + chipsHTML('prov', [['gemini', 'Google Gemini', 'besplatno'], ['claude', 'Claude', 'plaća se']], c.provider) +
+      '<div id="provInfo">' + provInfo(c.provider) + '</div>' +
+      '<label class="f" for="aiKey">API ključ</label><input class="in" id="aiKey" type="password" autocomplete="off" spellcheck="false" value="' + esc(c.keys[c.provider] || '') + '" placeholder="zalijepi ključ ovdje">' +
+      '<div id="clModel"' + (c.provider === 'claude' ? '' : ' hidden') + '><label class="f">Model</label>' + chipsHTML('clm', [['claude-haiku-5-5', 'Haiku', 'najjeftiniji'], ['claude-sonnet-5-5', 'Sonnet', 'točniji']], c.claudeModel) + '</div>' +
+      '<p class="note">Ključ ostaje samo na ovom mobitelu i ne ulazi u sigurnosnu kopiju. Fotografije i opisi šalju se odabranom servisu samo kad pokreneš analizu.</p>',
+    foot: '<button class="btn" data-s="no">Odustani</button><button class="btn pri" data-s="ok">Spremi</button>'
+  });
+  const ki = $('#aiKey', el);
+  wireChips(el, (n, v) => {
+    if (n === 'prov') { c.keys[c.provider] = ki.value.trim(); c.provider = v; ki.value = c.keys[v] || ''; $('#provInfo', el).innerHTML = provInfo(v); $('#clModel', el).hidden = v !== 'claude'; }
+    if (n === 'clm') c.claudeModel = v;
+  });
+  onS(el, {
+    no: () => closeSheet(el),
+    ok: () => {
+      const k = ki.value.trim();
+      if (!k) { toast('Zalijepi API ključ'); return; }
+      c.keys[c.provider] = k; setAiCfg(c); closeSheet(el); render(); toast('AI je postavljen');
+      after && after();
+    }
+  });
+}
+function openAIMeal(ctx, mode, onAdded) {
+  if (!aiKey()) { openAISetup(() => openAIMeal(ctx, mode, onAdded)); return; }
+  const photo = mode === 'photo';
+  let img = null, items = [], busy = false;
+  const el = sheet({
+    title: (photo ? 'Slikaj obrok' : 'Opiši obrok') + ' · ' + MEALS[ctx.meal], full: true,
+    body: (photo ? '<div class="ph" id="ph"><span>Slikaj tanjur odozgo, tako da se vidi sve što ćeš pojesti.</span></div><div class="row2" style="margin-top:10px"><button class="btn" data-s="cam">' + ICON.cam + ' Kamera</button><button class="btn" data-s="gal">' + ICON.img + ' Galerija</button></div>' : '') +
+      '<label class="f" for="aiNote">' + (photo ? 'Dodatni opis (neobavezno)' : 'Što si pojeo ili popio?') + '</label><textarea class="in ta" id="aiNote" rows="3" placeholder="' + (photo ? 'npr. prženo na maslinovom ulju, pojeo sam pola riže' : 'npr. 2 jaja na oko, 2 šnite polubijelog kruha i kava s mlijekom') + '"></textarea>' +
+      '<button class="btn ' + (photo ? 'ghost' : 'pri') + ' wide" data-s="go" id="aiGo" style="margin-top:12px">' + ICON.spark + ' Analiziraj</button><div id="aiOut"></div>',
+    foot: '<button class="btn pri" data-s="add" id="aiAdd" disabled>Dodaj u ' + MEALS[ctx.meal].toLowerCase() + '</button>'
+  });
+  const out = $('#aiOut', el), goBtn = $('#aiGo', el), addBtn = $('#aiAdd', el);
+  const perOf = x => { const per = {}; for (const k of NUTR) per[k] = x.grams > 0 ? x[k] / x.grams * 100 : 0; return per; };
+  function totals() {
+    const on = items.filter(x => x.on); const t = sumE(on);
+    addBtn.disabled = !on.length;
+    addBtn.textContent = on.length ? 'Dodaj ' + on.length + ' · ' + f0(t.kcal) + ' kcal' : 'Ništa nije odabrano';
+    const tb = $('#aiTot', el);
+    if (tb) tb.textContent = 'Ukupno: ' + f0(t.kcal) + ' kcal · P ' + f0(t.p) + ' g · UH ' + f0(t.c) + ' g (šećeri ' + f0(t.sug) + ') · M ' + f0(t.f) + ' g · vlakna ' + f0(t.fib) + ' g';
+  }
+  function draw(note) {
+    if (!items.length) { out.innerHTML = '<p class="note">' + esc(note || 'AI nije prepoznao hranu. Pokušaj s jasnijom fotografijom ili dodaj opis.') + '</p>'; totals(); return; }
+    out.innerHTML = '<div class="sec">Procjena · provjeri i ispravi grame</div>' + items.map((x, i) =>
+      '<div class="airow"><input type="checkbox" data-i="' + i + '"' + (x.on ? ' checked' : '') + ' aria-label="Uključi ' + esc(x.name) + '"><span class="nm"><input class="nmi" data-n="' + i + '" value="' + esc(x.name) + '" aria-label="Naziv"><small id="aik' + i + '">' + f0(x.kcal) + ' kcal · P ' + fg(x.p) + ' · UH ' + fg(x.c) + ' · M ' + fg(x.f) + '</small></span><input class="gi" inputmode="decimal" data-g="' + i + '" value="' + esc(fg(x.grams)) + '" aria-label="Grama"><span class="gu">g</span></div>').join('') +
+      '<p class="info" id="aiTot"></p>' + (note ? '<p class="note">' + esc(note) + '</p>' : '');
+    totals();
+  }
+  out.addEventListener('input', e => {
+    const t = e.target;
+    if (t.dataset.g != null) {
+      const x = items[+t.dataset.g], g = num(t.value);
+      if (g > 0) { const m = macros(x.per, g); Object.assign(x, m, { grams: g }); $('#aik' + t.dataset.g, el).textContent = f0(x.kcal) + ' kcal · P ' + fg(x.p) + ' · UH ' + fg(x.c) + ' · M ' + fg(x.f); totals(); }
+    }
+    if (t.dataset.n != null) items[+t.dataset.n].name = t.value.trim() || items[+t.dataset.n].name;
+  });
+  out.addEventListener('change', e => { const t = e.target; if (t.type === 'checkbox') { items[+t.dataset.i].on = t.checked; totals(); } });
+  async function pick(src) {
+    const b = await getPhoto(src); if (!b) return;
+    img = b;
+    $('#ph', el).innerHTML = '<img alt="Fotografija obroka" src="data:image/jpeg;base64,' + b + '">';
+    goBtn.classList.add('pri'); goBtn.classList.remove('ghost');
+    go();
+  }
+  async function go() {
+    if (busy) return;
+    const note = $('#aiNote', el).value.trim();
+    if (photo && !img) { toast('Prvo slikaj ili odaberi fotografiju'); return; }
+    if (!photo && note.length < 3) { toast('Opiši što si pojeo'); $('#aiNote', el).focus(); return; }
+    busy = true; goBtn.disabled = true;
+    out.innerHTML = '<p class="info" style="margin-top:14px"><span class="spin"></span>AI analizira' + (photo ? ' fotografiju' : '') + '… obično 5 do 30 sekundi</p>';
+    try {
+      const r = await aiMeal(img, note);
+      items = r.items.map(x => Object.assign({ on: true }, x, { per: perOf(x) }));
+      draw(r.note);
+    } catch (e) {
+      out.innerHTML = '<p class="note">' + esc(aiErrMsg(e)) + '</p>';
+      if (e && e.code === 'nokey') openAISetup();
+    }
+    busy = false; goBtn.disabled = false;
+  }
+  onS(el, {
+    cam: () => pick('camera'), gal: () => pick('gallery'), go,
+    add: () => {
+      const on = items.filter(x => x.on); if (!on.length) return;
+      const dd = getDay(ctx.date, true);
+      for (const x of on) {
+        const food = { id: 'ai:' + uid(), name: x.name, brand: '', src: 'ai', per: x.per, units: [] };
+        dd.entries.push(entryFrom(food, r1(x.grams), 'g', ctx.meal));
+      }
+      save(); closeSheet(el); render(); toast('Dodano stavki: ' + on.length);
+      onAdded && onAdded(on.length);
+    }
+  });
+  if (photo && native && native.photo) setTimeout(() => pick('camera'), 350);
+}
+
 /* ---------- Namirnice i recepti ---------- */
 function openFoodEditor(food, o) {
   o = o || {};
-  const f = food || { id: null, name: o.name || '', brand: '', barcode: o.barcode || '', src: 'my', per: { kcal: '', p: '', c: '', f: '', fib: '' }, units: [] };
+  const f = food || { id: null, name: o.name || '', brand: '', barcode: o.barcode || '', src: 'my', per: {}, units: [] };
   const units = (f.units || []).slice();
   while (units.length < 2) units.push({ n: '', g: '' });
-  const val = k => f.per[k] === '' || f.per[k] == null ? '' : esc(fg(f.per[k]));
+  const val = k => f.per[k] == null || f.per[k] === '' ? '' : esc(k === 'salt' ? f2(f.per[k]) : fg(f.per[k]));
+  const fld = (id, label, k) => '<div><label class="f" for="' + id + '">' + label + '</label><input class="in" id="' + id + '" inputmode="decimal" value="' + val(k) + '"></div>';
   const el = sheet({
-    title: food ? 'Uredi namirnicu' : 'Nova namirnica',
-    body: '<label class="f" for="fN">Naziv</label><input class="in" id="fN" value="' + esc(f.name) + '" placeholder="npr. Proteinski jogurt vanilija">' +
+    title: food ? 'Uredi namirnicu' : 'Nova namirnica', full: true,
+    body: '<div class="btns"><button class="btn ghost" data-s="lblCam">' + ICON.cam + ' Slikaj deklaraciju</button><button class="btn ghost" data-s="lblGal">' + ICON.img + ' Iz galerije</button></div>' +
+      '<p class="info" id="lblInfo">AI pročita vrijednosti s fotografije deklaracije. Prije spremanja ih provjeri.</p>' +
+      '<label class="f" for="fN">Naziv</label><input class="in" id="fN" value="' + esc(f.name) + '" placeholder="npr. Proteinski jogurt vanilija">' +
       '<div class="row2"><div><label class="f" for="fB">Marka</label><input class="in" id="fB" value="' + esc(f.brand || '') + '"></div><div><label class="f" for="fBc">Barkod</label><input class="in" id="fBc" inputmode="numeric" value="' + esc(f.barcode || '') + '"></div></div>' +
       '<label class="f">Vrijednosti s deklaracije</label>' + chipsHTML('basis', [['100', 'na 100 g / ml'], ['serv', 'na porciju']], '100') +
       '<div id="servBox" hidden><label class="f" for="fS">Veličina porcije (g)</label><input class="in" id="fS" inputmode="decimal"></div>' +
-      '<label class="f" for="fK">Energija (kcal)</label><input class="in" id="fK" inputmode="decimal" value="' + val('kcal') + '">' +
-      '<div class="row2"><div><label class="f" for="fP">Proteini</label><input class="in" id="fP" inputmode="decimal" value="' + val('p') + '"></div><div><label class="f" for="fC">Ugljikohidr.</label><input class="in" id="fC" inputmode="decimal" value="' + val('c') + '"></div></div>' +
-      '<div class="row2"><div><label class="f" for="fF">Masti</label><input class="in" id="fF" inputmode="decimal" value="' + val('f') + '"></div><div><label class="f" for="fV">Vlakna</label><input class="in" id="fV" inputmode="decimal" value="' + val('fib') + '"></div></div>' +
+      '<div class="row2">' + fld('fK', 'Energija (kcal)', 'kcal') + fld('fP', 'Bjelančevine (g)', 'p') + '</div>' +
+      '<div class="row2">' + fld('fF', 'Masti (g)', 'f') + fld('fSat', 'od toga zasićene', 'sat') + '</div>' +
+      '<div class="row2">' + fld('fC', 'Ugljikohidrati (g)', 'c') + fld('fSug', 'od toga šećeri', 'sug') + '</div>' +
+      '<div class="row2">' + fld('fV', 'Vlakna (g)', 'fib') + fld('fSalt', 'Sol (g)', 'salt') + '</div>' +
       '<label class="f">Jedinice (neobavezno, npr. kom = 55 g)</label><div id="units">' + units.map(u => '<div class="unit-row"><input class="in" placeholder="naziv, npr. kom" value="' + esc(u.n) + '"><input class="in" inputmode="decimal" placeholder="grama" value="' + esc(u.g === '' ? '' : fg(u.g)) + '"></div>').join('') + '</div>' +
-      '<p class="info">Ako je deklaracija u kJ, podijeli s 4,184 za kcal.</p>',
+      '<p class="info">Ako je energija samo u kJ, podijeli je s 4,184 za kcal.</p>',
     foot: (food && food.id ? '<button class="btn danger" data-s="del" aria-label="Obriši namirnicu">' + ICON.trash + '</button>' : '') + '<button class="btn pri" data-s="ok">Spremi</button>'
   });
   let basis = '100';
-  wireChips(el, (n, v) => { if (n === 'basis') { basis = v; $('#servBox', el).hidden = v !== 'serv'; } });
+  const setBasis = v => { basis = v; $('#servBox', el).hidden = v !== 'serv'; $$('[data-chips="basis"] .chip', el).forEach(c => c.classList.toggle('on', c.dataset.v === v)); };
+  wireChips(el, (n, v) => { if (n === 'basis') setBasis(v); });
+  const FIELDS = { kcal: '#fK', p: '#fP', f: '#fF', sat: '#fSat', c: '#fC', sug: '#fSug', fib: '#fV', salt: '#fSalt' };
+  async function readLabel(src) {
+    const info = $('#lblInfo', el);
+    if (!aiKey()) { openAISetup(() => readLabel(src)); return; }
+    const img = await getPhoto(src); if (!img) return;
+    info.innerHTML = '<span class="spin"></span>Čitam deklaraciju…';
+    try {
+      const r = await aiLabel(img);
+      const per = r.per100 || {};
+      setBasis('100');
+      let n = 0;
+      for (const k in FIELDS) { const x = num(per[k]); if (isFinite(x) && x >= 0) { $(FIELDS[k], el).value = k === 'salt' ? f2(x) : fg(x); n++; } }
+      if (r.name && !$('#fN', el).value.trim()) $('#fN', el).value = String(r.name).slice(0, 80);
+      if (r.brand && !$('#fB', el).value.trim()) $('#fB', el).value = String(r.brand).slice(0, 60);
+      const bc = String(r.barcode || '').replace(/[^0-9]/g, '');
+      if (bc.length >= 8 && !$('#fBc', el).value.trim()) $('#fBc', el).value = bc;
+      const sg = num(r.serving_g);
+      if (sg > 0) { const rows = $$('.unit-row', el); const free = rows.find(x => !$$('input', x)[0].value.trim()); if (free) { const [a, b] = $$('input', free); a.value = 'porcija'; b.value = fg(sg); } }
+      info.textContent = n ? 'Pročitano ' + n + ' vrijednosti. Provjeri ih s deklaracijom prije spremanja.' : 'Na fotografiji nisam našao vrijednosti. Pokušaj s oštrijom slikom same tablice.';
+    } catch (e) { info.textContent = aiErrMsg(e); if (e && e.code === 'nokey') openAISetup(() => readLabel(src)); }
+  }
   onS(el, {
+    lblCam: () => readLabel('camera'),
+    lblGal: () => readLabel('gallery'),
     ok: () => {
       const name = $('#fN', el).value.trim();
       if (!name) { toast('Upiši naziv'); return; }
-      const g = id => { const x = num($(id, el).value); return x >= 0 ? x : 0; };
-      let per = { kcal: g('#fK'), p: g('#fP'), c: g('#fC'), f: g('#fF'), fib: g('#fV') };
+      const per = {};
+      for (const k in FIELDS) { const x = num($(FIELDS[k], el).value); per[k] = x >= 0 ? x : 0; }
       if (!per.kcal) per.kcal = per.p * 4 + per.c * 4 + per.f * 9;
       if (!(per.kcal > 0)) { toast('Upiši energiju ili makronutrijente'); return; }
       const us = $$('.unit-row', el).map(r => { const [a, b] = $$('input', r); return { n: a.value.trim(), g: num(b.value) }; }).filter(u => u.n && u.g > 0 && u.n !== 'g');
@@ -604,13 +922,14 @@ function openFoodEditor(food, o) {
         for (const k in per) per[k] = per[k] / sg * 100;
         if (!us.some(u => u.n === 'porcija')) us.unshift({ n: 'porcija', g: sg });
       }
-      for (const k in per) per[k] = r1(per[k]);
+      for (const k in per) per[k] = k === 'salt' ? Math.round(per[k] * 100) / 100 : r1(per[k]);
+      per.sug = Math.min(per.sug, per.c); per.sat = Math.min(per.sat, per.f);
       const barcode = $('#fBc', el).value.replace(/[^0-9]/g, '');
       const nf = { id: f.id || ('m:' + uid()), name, brand: $('#fB', el).value.trim(), barcode, src: 'my', per, units: us };
       const i = S.foods.findIndex(x => x.id === nf.id);
       if (i >= 0) S.foods[i] = nf; else S.foods.push(nf);
       save(); closeSheet(el); render();
-      toast('Namirnica spremljena');
+      toast(barcode ? 'Spremljeno. Barkod će se ubuduće odmah prepoznati.' : 'Namirnica spremljena');
       o.after && o.after(nf);
     },
     del: async () => {
@@ -618,6 +937,7 @@ function openFoodEditor(food, o) {
       S.foods = S.foods.filter(x => x.id !== f.id); save(); closeSheet(el); render();
     }
   });
+  if (o.autoLabel && native && native.photo) setTimeout(() => readLabel(o.autoLabel === 'gallery' ? 'gallery' : 'camera'), 350);
 }
 function openRecipeEditor(rec) {
   const r = rec ? JSON.parse(JSON.stringify(rec)) : { id: 'r:' + uid(), name: '', servings: 1, totalG: '', items: [] };
@@ -820,7 +1140,11 @@ function renderTrends() {
     const tg = targetFor(t) || {};
     const mr = (k, l, val, tgv) => '<div class="mrow ' + k + '"><span>' + l + '</span><div class="bar"><i style="width:' + (tgv ? Math.min(100, val / tgv * 100) : 0).toFixed(1) + '%"></i></div><span class="n">' + f0(val) + ' / ' + f0(tgv) + ' g</span></div>';
     h += '<section class="card"><div class="hdr"><h3>Makronutrijenti</h3><span class="small mut">prosjek ' + md.length + ' dana</span></div>' + mr('p', 'Proteini', ap, tg.p) + mr('c', 'Ugljikohidr.', ac, tg.c) + mr('f', 'Masti', af, tg.f) +
-      '<p class="info" style="margin-top:10px">Udio kalorija: proteini ' + f0(ap * 4 / tk * 100) + ' %, UH ' + f0(ac * 4 / tk * 100) + ' %, masti ' + f0(af * 9 / tk * 100) + ' % · vlakna ' + f0(av('fib')) + ' g/dan</p></section>';
+      '<p class="info" style="margin-top:10px">Udio kalorija: proteini ' + f0(ap * 4 / tk * 100) + ' %, UH ' + f0(ac * 4 / tk * 100) + ' %, masti ' + f0(af * 9 / tk * 100) + ' %</p></section>';
+    const L = nutLimits(tg.kcal);
+    const nr = (k, l, val, ref, isMin) => { const F = k === 'salt' ? fs : f0; return '<div class="mrow ' + k + (!isMin && val > ref ? ' over' : '') + '"><span>' + l + '</span><div class="bar"><i style="width:' + Math.min(100, val / ref * 100).toFixed(1) + '%"></i></div><span class="n">' + F(val) + ' / ' + (isMin ? '' : '≤') + F(ref) + ' g</span></div>'; };
+    h += '<section class="card"><div class="hdr"><h3>Šećeri, vlakna, sol</h3><span class="small mut">prosjek ' + md.length + ' dana</span></div>' + nr('fib', 'Vlakna', av('fib'), L.fib, true) + nr('sug', 'Šećeri', av('sug'), L.sug) + nr('sat', 'Zasićene masti', av('sat'), L.sat) + nr('salt', 'Sol', av('salt'), L.salt) +
+      '<p class="info" style="margin-top:10px">Vlakna: cilj 14 g na 1000 kcal. Šećeri i zasićene masti: najviše 10 % kalorija. Sol: najviše 5 g dnevno (preporuka WHO-a). Šećeri ovdje uključuju i prirodne šećere iz voća i mlijeka.</p></section>';
   }
   // tjedni pregled
   const wks = new Map();
@@ -967,6 +1291,7 @@ function renderMore() {
   v.innerHTML = '<section class="card"><h3>Profil</h3>' +
     '<div class="kv"><span>Spol</span><span>' + (p.sex === 'f' ? 'Žensko' : 'Muško') + '</span></div><div class="kv"><span>Godina rođenja</span><span>' + p.birthYear + '</span></div><div class="kv"><span>Visina</span><span>' + f0(p.heightCm) + ' cm</span></div><div class="kv"><span>Aktivnost</span><span>' + act[1] + '</span></div>' +
     '<button class="btn ghost wide" data-a="editProfile" style="margin-top:10px">Uredi profil</button></section>' +
+    aiCard() +
     '<section class="card"><h3>Podaci</h3><p class="info">Svi podaci su samo na ovom mobitelu (' + nDays + ' dana s hranom, ' + S.foods.length + ' namirnica, ' + S.recipes.length + ' recepata). Povremeno napravi sigurnosnu kopiju, npr. prije reinstalacije.</p>' +
     '<button class="lnk" data-a="exportJSON"><span>Izvezi sigurnosnu kopiju<br><small>JSON datoteka sa svim podacima</small></span>' + ICON.chev + '</button>' +
     '<button class="lnk" data-a="importJSON"><span>Uvezi sigurnosnu kopiju<br><small>Zamjenjuje trenutne podatke</small></span>' + ICON.chev + '</button>' +
@@ -979,6 +1304,12 @@ function renderMore() {
     '<p>Baza proizvoda: Open Food Facts (otvorena baza, open-source licenca ODbL). Ugrađene namirnice imaju približne vrijednosti.</p></section>' +
     '<section class="card"><h3>Opasna zona</h3><button class="btn danger wide" data-a="wipe">Obriši sve podatke</button></section>' +
     '<p class="info" style="text-align:center;margin:18px 0">Makro ' + esc(native && native.appVersion ? native.appVersion() : 'web') + '</p>';
+}
+function aiCard() {
+  const c = aiCfg(), k = aiKey(c);
+  return '<section class="card"><h3>AI analiza hrane</h3><div class="kv"><span>Servis</span><span>' + (k ? (c.provider === 'claude' ? 'Claude (' + (c.claudeModel.includes('sonnet') ? 'Sonnet' : 'Haiku') + ')' : 'Google Gemini') : 'nije postavljeno') + '</span></div>' +
+    '<p class="info">Slikaj obrok ili ga opiši riječima i AI procijeni količine i nutrijente. Čita i deklaracije proizvoda. Treba ti vlastiti API ključ, a Gemini ga daje besplatno.</p>' +
+    '<div class="btns"><button class="btn ' + (k ? '' : 'pri') + '" data-a="aiSetup">' + (k ? 'Promijeni' : 'Postavi AI') + '</button>' + (k ? '<button class="btn ghost" data-a="aiTest">Testiraj</button>' : '') + '</div></section>';
 }
 function profileFieldsHTML(p) {
   return '<label class="f">Spol</label>' + chipsHTML('sex', [['m', 'Muško'], ['f', 'Žensko']], p.sex) +
@@ -1020,11 +1351,11 @@ function saveFile(name, mime, data) {
 }
 function csvCell(v) { const s = String(v == null ? '' : v); return /[",;\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }
 function exportCSV() {
-  const lines = [['datum', 'vrsta', 'obrok', 'naziv', 'marka', 'kolicina', 'jedinica', 'grama', 'kcal', 'proteini', 'ugljikohidrati', 'masti', 'vlakna', 'tezina_kg'].join(';')];
+  const lines = [['datum', 'vrsta', 'obrok', 'naziv', 'marka', 'kolicina', 'jedinica', 'grama', 'kcal', 'proteini', 'ugljikohidrati', 'seceri', 'masti', 'zasicene', 'vlakna', 'sol', 'tezina_kg'].join(';')];
   for (const k of Object.keys(S.days).sort()) {
     const d = S.days[k];
-    if (d.weight != null) lines.push([k, 'tezina', '', '', '', '', '', '', '', '', '', '', '', String(d.weight).replace('.', ',')].map(csvCell).join(';'));
-    for (const e of d.entries) lines.push([k, 'hrana', MEALS[e.meal | 0], e.name, e.brand, fg(e.qty), e.unit || '', fg(e.grams), f0(e.kcal), fg(e.p), fg(e.c), fg(e.f), fg(e.fib || 0), ''].map(csvCell).join(';'));
+    if (d.weight != null) lines.push([k, 'tezina', '', '', '', '', '', '', '', '', '', '', '', '', '', '', String(d.weight).replace('.', ',')].map(csvCell).join(';'));
+    for (const e of d.entries) lines.push([k, 'hrana', MEALS[e.meal | 0], e.name, e.brand, fg(e.qty), e.unit || '', fg(e.grams), f0(e.kcal), fg(e.p), fg(e.c), fg(e.sug || 0), fg(e.f), fg(e.sat || 0), fg(e.fib || 0), fs(e.salt || 0), ''].map(csvCell).join(';'));
   }
   saveFile('makro-dnevnik-' + todayStr() + '.csv', 'text/csv', '﻿' + lines.join('\n'));
 }
@@ -1107,11 +1438,18 @@ const ACT = {
   scanLib: async () => {
     const c = await scanBarcode(); if (!c) return;
     const code = String(c).replace(/[^0-9]/g, '');
+    if (code.length < 6) { toast('Barkod nije ispravan'); return; }
     const local = S.foods.find(f => f.barcode === code);
     if (local) { openFoodEditor(local, {}); return; }
-    let f = null; try { f = await offProduct(code); } catch (e) { toast(netMsg(e)); return; }
-    if (f) { cacheOff(f); save(); libTab = 'off'; renderLib(); toast('Spremljeno: ' + f.name); }
-    else openFoodEditor(null, { barcode: code });
+    const r = await lookupOnline(code);
+    if (r && r.id) { libTab = 'off'; renderLib(); toast('Spremljeno: ' + r.name); return; }
+    unknownBarcode(code, r && r.offline, () => { libTab = 'my'; renderLib(); });
+  },
+  aiSetup: () => openAISetup(),
+  aiTest: async b => {
+    b.disabled = true; toast('Testiram vezu s AI…');
+    try { await aiCall('Odgovori samo JSON objektom {"ok": true}.'); toast('AI radi.'); } catch (e) { toast(aiErrMsg(e)); }
+    b.disabled = false;
   },
   libOpen: b => { const id = b.dataset.id; if (id.startsWith('r:')) openRecipeEditor(S.recipes.find(r => r.id === id)); else { const f = getFood(id); if (f) openFoodEditor(f, {}); } },
   editProfile: openProfile,
