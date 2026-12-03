@@ -655,7 +655,9 @@ async function downscale(file) {
 }
 
 /* ---------- AI (Google Gemini ili Claude, s korisnikovim ključem) ---------- */
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-2.5-flash-lite'];
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const busyStatus = st => st === 500 || st === 502 || st === 503 || st === 504 || st === 529;
 function aiCfg() {
   let c = {};
   try { c = JSON.parse(localStorage.getItem(AI_KEY) || '{}') || {}; } catch (e) { c = {}; }
@@ -675,7 +677,8 @@ function aiErrMsg(e) {
   if (e.name === 'AbortError') return 'AI predugo ne odgovara. Pokušaj ponovno.';
   const m = String(e.message || '');
   if (e.status === 401 || e.status === 403 || /api[ _-]?key/i.test(m)) return 'API ključ nije ispravan. Provjeri ga u Više → AI analiza hrane.';
-  if (e.status === 429) return 'Dosegnuto je ograničenje zahtjeva. Pričekaj minutu pa pokušaj ponovno.';
+  if (busyStatus(e.status) || /overload|high demand|unavailable/i.test(m)) return 'AI servis je trenutno preopterećen. To je privremeno: pričekaj minutu pa pokušaj ponovno.';
+  if (e.status === 429) return 'Dosegnuto je ograničenje besplatnih zahtjeva u minuti. Pričekaj minutu pa pokušaj ponovno.';
   if (e.status === 402 || /credit|billing|balance/i.test(m)) return 'Na AI računu nema dovoljno kredita.';
   if (!e.status) return 'Nema veze s AI servisom. Provjeri internet.';
   return 'AI greška: ' + m.slice(0, 160);
@@ -687,16 +690,22 @@ function parseAIJson(t) {
   if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch (e) { /* nastavi */ } }
   throw { code: 'parse' };
 }
-async function aiCall(prompt, img) {
+async function aiCall(prompt, img, onStatus) {
   const c = aiCfg(), key = aiKey(c);
   if (!key) throw { code: 'nokey' };
+  const say = t => { try { onStatus && onStatus(t); } catch (e) { /* ignore */ } };
   let text = '';
   if (c.provider === 'claude') {
     const content = [];
     if (img) content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img } });
     content.push({ type: 'text', text: prompt });
-    const r = await http('POST', 'https://api.anthropic.com/v1/messages', { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' },
-      JSON.stringify({ model: c.claudeModel, max_tokens: 2000, messages: [{ role: 'user', content }] }), 120000);
+    const body = JSON.stringify({ model: c.claudeModel, max_tokens: 2000, messages: [{ role: 'user', content }] });
+    let r;
+    for (let a = 0; a < 3; a++) {
+      r = await http('POST', 'https://api.anthropic.com/v1/messages', { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body, 120000);
+      if (!busyStatus(r.status) || a === 2) break;
+      say('Claude je trenutno zauzet, pokušavam ponovno…'); await wait(2000 * (a + 1));
+    }
     if (r.status !== 200) throw aiErr(r.status, r.body);
     const j = JSON.parse(r.body);
     text = (j.content || []).filter(x => x.type === 'text').map(x => x.text).join('');
@@ -705,19 +714,27 @@ async function aiCall(prompt, img) {
     if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
     const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } });
     const models = c.geminiModel ? [c.geminiModel].concat(GEMINI_MODELS.filter(m => m !== c.geminiModel)) : GEMINI_MODELS;
-    let last = null;
+    let last = null, onlyMissing = true;
     for (const m of models) {
-      const r = await http('POST', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { 'content-type': 'application/json', 'x-goog-api-key': key }, body, 120000);
+      let r;
+      for (let a = 0; a < 2; a++) {
+        r = await http('POST', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { 'content-type': 'application/json', 'x-goog-api-key': key }, body, 120000);
+        if (!busyStatus(r.status) || a === 1) break;
+        say('Google AI je zauzet, pokušavam ponovno…'); await wait(1500);
+      }
       if (r.status === 200) {
         const j = JSON.parse(r.body); const cand = (j.candidates || [])[0];
         text = cand && cand.content ? (cand.content.parts || []).filter(x => !x.thought).map(x => x.text || '').join('') : '';
         if (!text) { const er = new Error('AI nije vratio odgovor' + (cand && cand.finishReason ? ' (' + cand.finishReason + ')' : '')); er.status = 200; throw er; }
-        if (c.geminiModel !== m) { c.geminiModel = m; setAiCfg(c); }
+        // Zapamti model samo ako prethodni uopće nisu dostupni (a ne samo trenutno zauzeti).
+        if (onlyMissing && c.geminiModel !== m) { c.geminiModel = m; setAiCfg(c); }
         last = null; break;
       }
       last = aiErr(r.status, r.body);
-      const modelProblem = r.status === 404 || (r.status === 429 && /limit: 0/i.test(r.body)) || (r.status === 400 && /model/i.test(last.message) && !/api[ _-]?key/i.test(last.message));
-      if (!modelProblem) throw last;
+      const missing = r.status === 404 || (r.status === 429 && /limit: 0/i.test(r.body)) || (r.status === 400 && /model/i.test(last.message) && !/api[ _-]?key/i.test(last.message));
+      const busy = busyStatus(r.status) || r.status === 429;
+      if (!missing && !busy) throw last;
+      if (!missing) { onlyMissing = false; say('Model je zauzet, probam drugi Gemini model…'); }
     }
     if (last) throw last;
   }
@@ -725,7 +742,7 @@ async function aiCall(prompt, img) {
 }
 const NUTR_JSON = '"kcal":0,"p":0,"c":0,"sug":0,"f":0,"sat":0,"fib":0,"salt":0';
 const NUTR_HELP = 'kcal = energija u kcal, p = bjelančevine, c = ugljikohidrati BEZ vlakana (kao na EU deklaraciji), sug = od toga šećeri, f = masti, sat = od toga zasićene masti, fib = vlakna, salt = sol; sve u gramima osim kcal.';
-async function aiMeal(img, note) {
+async function aiMeal(img, note, onStatus) {
   const prompt = 'Ti si iskusan nutricionist i procjenjuješ obroke za aplikaciju za praćenje prehrane.\n' +
     (img ? 'Na priloženoj fotografiji je obrok ili hrana. ' : '') +
     (note ? 'Korisnikov opis: «' + note.slice(0, 600) + '»\n' : '') +
@@ -734,7 +751,7 @@ async function aiMeal(img, note) {
     'Odgovori SAMO JSON objektom ovog oblika, bez ikakvog drugog teksta:\n' +
     '{"items":[{"name":"naziv na hrvatskom","grams":150,' + NUTR_JSON + '}],"note":"jedna kratka rečenica na hrvatskom o tome što je najnesigurnije u procjeni"}\n' +
     'Ako nema hrane, vrati {"items":[],"note":"kratko objašnjenje"}.';
-  const j = await aiCall(prompt, img);
+  const j = await aiCall(prompt, img, onStatus);
   const items = (Array.isArray(j.items) ? j.items : []).map(x => {
     const g = num(x && x.grams); if (!(g > 0)) return null;
     const o = { name: String(x.name || 'Namirnica').slice(0, 80), grams: r1(g) };
@@ -745,10 +762,10 @@ async function aiMeal(img, note) {
   }).filter(Boolean);
   return { items, note: j.note ? String(j.note).slice(0, 300) : '' };
 }
-function aiLabel(img) {
+function aiLabel(img, onStatus) {
   return aiCall('Na fotografiji je nutritivna deklaracija (tablica hranjivih vrijednosti) i/ili ambalaža prehrambenog proizvoda. Pročitaj vrijednosti NA 100 g ili 100 ml. Ako tablica ima samo vrijednosti po porciji, preračunaj ih na 100 g pomoću veličine porcije. Energiju daj u kcal (ako piše samo kJ, podijeli s 4,184). ' + NUTR_HELP +
     ' Vrijednost koje nema na deklaraciji postavi na null. Ne izmišljaj brojeve.\nOdgovori SAMO JSON objektom:\n' +
-    '{"name":"naziv proizvoda ako je vidljiv, inače null","brand":"marka ili null","per100":{' + NUTR_JSON + '},"serving_g":null,"barcode":"znamenke barkoda ako su čitljive, inače null"}', img);
+    '{"name":"naziv proizvoda ako je vidljiv, inače null","brand":"marka ili null","per100":{' + NUTR_JSON + '},"serving_g":null,"barcode":"znamenke barkoda ako su čitljive, inače null"}', img, onStatus);
 }
 function provInfo(p) {
   return p === 'claude'
@@ -830,13 +847,13 @@ function openAIMeal(ctx, mode, onAdded) {
     if (photo && !img) { toast('Prvo slikaj ili odaberi fotografiju'); return; }
     if (!photo && note.length < 3) { toast('Opiši što si pojeo'); $('#aiNote', el).focus(); return; }
     busy = true; goBtn.disabled = true;
-    out.innerHTML = '<p class="info" style="margin-top:14px"><span class="spin"></span>AI analizira' + (photo ? ' fotografiju' : '') + '… obično 5 do 30 sekundi</p>';
+    out.innerHTML = '<p class="info" style="margin-top:14px"><span class="spin"></span><span id="aiStat">AI analizira' + (photo ? ' fotografiju' : '') + '… obično 5 do 30 sekundi</span></p>';
     try {
-      const r = await aiMeal(img, note);
+      const r = await aiMeal(img, note, t => { const x = $('#aiStat', el); if (x) x.textContent = t; });
       items = r.items.map(x => Object.assign({ on: true }, x, { per: perOf(x) }));
       draw(r.note);
     } catch (e) {
-      out.innerHTML = '<p class="note">' + esc(aiErrMsg(e)) + '</p>';
+      out.innerHTML = '<p class="note">' + esc(aiErrMsg(e)) + '</p>' + (e && e.code === 'nokey' ? '' : '<button class="btn ghost wide" data-s="go">Pokušaj ponovno</button>');
       if (e && e.code === 'nokey') openAISetup();
     }
     busy = false; goBtn.disabled = false;
@@ -889,9 +906,9 @@ function openFoodEditor(food, o) {
     const info = $('#lblInfo', el);
     if (!aiKey()) { openAISetup(() => readLabel(src)); return; }
     const img = await getPhoto(src); if (!img) return;
-    info.innerHTML = '<span class="spin"></span>Čitam deklaraciju…';
+    info.innerHTML = '<span class="spin"></span><span id="lblStat">Čitam deklaraciju…</span>';
     try {
-      const r = await aiLabel(img);
+      const r = await aiLabel(img, t => { const x = $('#lblStat', el); if (x) x.textContent = t; });
       const per = r.per100 || {};
       setBasis('100');
       let n = 0;
