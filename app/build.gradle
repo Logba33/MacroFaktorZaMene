@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+}
+
+def buildNumber = Integer.parseInt(System.getenv('GITHUB_RUN_NUMBER') ?: '1')
+
+android {
+    namespace 'hr.makro.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'hr.makro.app'
+        minSdk 24
+        targetSdk 34
+        versionCode buildNumber
+        versionName "1.0.${buildNumber}"
+    }
+
+    // Stalni ključ za potpis: svaka nova verzija instalira se preko stare i podaci ostaju.
+    signingConfigs {
+        makro {
+            storeFile file('makro-release.jks')
+            storePassword 'makro-app-key'
+            keyAlias 'makro'
+            keyPassword 'makro-app-key'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.makro
+        }
+        debug {
+            signingConfig signingConfigs.makro
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.11.0'
+    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'
+    implementation 'com.google.android.gms:play-services-base:18.5.0'
+}

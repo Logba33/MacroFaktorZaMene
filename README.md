@@ -1,0 +1,39 @@
+# Makro
+
+Android aplikacija za praćenje prehrane, napravljena po uzoru na MacroFactor.
+
+- **Dnevnik hrane**: obroci, ugrađena baza osnovnih namirnica, pretraga proizvoda iz trgovina (Open Food Facts), skener barkoda, brzi unos, vlastite namirnice i recepti, kopiranje prethodnog dana.
+- **Trend težine**: dnevna vaganja izglađena u trend.
+- **Prilagodljiva potrošnja (TDEE)**: procjena koliko stvarno trošiš, izračunata iz unosa hrane i promjene težine.
+- **Tjedni check-in**: novi ciljevi za kalorije i makronutrijente prema odabranom cilju i tempu, ili ručni program.
+- **Trendovi**: grafovi potrošnje, težine i unosa te tjedni pregled.
+- **Podaci ostaju na mobitelu**: izvoz i uvoz sigurnosne kopije (JSON) i izvoz dnevnika u CSV.
+
+## Instalacija
+
+1. Na mobitelu otvori stranicu **Releases** ovog repozitorija i skini `Makro.apk`
+   (izravna poveznica: `https://github.com/<korisnik>/<repozitorij>/releases/latest/download/Makro.apk`).
+2. Otvori preuzetu datoteku. Android će tražiti dopuštenje za instalaciju iz nepoznatih izvora za preglednik: dopusti.
+3. Ako Play Protect upozori na nepoznatu aplikaciju, odaberi **Ipak instaliraj** (aplikacija nije s Play Storea pa je Google ne poznaje).
+
+## Nova verzija
+
+Svaki push na granu `main` pokreće GitHub Actions koji izgradi novi APK i objavi ga u Releases.
+APK je uvijek potpisan istim ključem (`app/makro-release.jks`), pa se nova verzija instalira preko stare i podaci ostaju.
+Ne briši aplikaciju prije nadogradnje: brisanjem se brišu i podaci (osim ako imaš sigurnosnu kopiju).
+
+## Struktura
+
+- `app/src/main/assets/www/`: cijelo sučelje (HTML, CSS, JavaScript)
+  - `algo.js`: trend težine, procjena potrošnje i izračun ciljeva
+  - `foods.js`: ugrađena baza namirnica
+  - `app.js`: aplikacija
+- `app/src/main/java/hr/makro/app/MainActivity.java`: Android omotač (WebView, skener barkoda, spremanje datoteka)
+
+Sučelje se može isprobati i u pregledniku: posluži mapu `www` (npr. `python3 -m http.server`) i otvori `index.html`.
+
+## Napomene
+
+- Ključ za potpis je u repozitoriju radi jednostavnosti. Za osobnu aplikaciju koja se ne objavljuje na Play Storeu to je u redu.
+- Vrijednosti u ugrađenoj bazi su približne. Za proizvode iz trgovine koristi pretragu ili barkod.
+- Podaci o proizvodima: [Open Food Facts](https://world.openfoodfacts.org), licenca ODbL.
