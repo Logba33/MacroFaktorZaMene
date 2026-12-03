@@ -655,7 +655,7 @@ async function downscale(file) {
 }
 
 /* ---------- AI (Google Gemini ili Claude, s korisnikovim ključem) ---------- */
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const busyStatus = st => st === 500 || st === 502 || st === 503 || st === 504 || st === 529;
 function aiCfg() {
