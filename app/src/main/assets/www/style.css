@@ -275,3 +275,20 @@ a{color:var(--acc)}
 .osum .tkcal{font-size:42px}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+/* Ručni unos: namirnica + grami */
+#mList{margin-top:12px}
+.lhead{display:flex;justify-content:space-between;color:var(--mut);font-size:12.5px;font-weight:600;padding:0 56px 4px 4px}
+.lrow{padding:4px 0}
+.lline{display:flex;align-items:center;gap:8px}
+.lline .ln{flex:1;min-width:0}
+.lline .lg{width:76px;flex:none;text-align:right;font-weight:700}
+.lline .ib{width:40px;height:40px;color:var(--mut)}
+.lline .ib svg{width:20px;height:20px}
+.lsug{display:flex;flex-direction:column;gap:4px;margin:0 48px 0 0}
+.lsug:empty{display:none}
+.lsug .sugb{margin-top:4px;border:1px solid var(--line);background:var(--s1);border-radius:12px;padding:8px 12px;text-align:left;color:var(--ink);display:flex;justify-content:space-between;align-items:center;gap:10px}
+.lsug .sugb b{font-weight:600;font-size:14.5px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lsug .sugb small{color:var(--mut);font-size:12px;flex:none}
+.ltag{display:block;color:var(--acc);font-size:12.5px;font-weight:600;padding:3px 4px 0}
+#mList .btn.wide{margin-top:8px}
+.ltag[hidden]{display:none}

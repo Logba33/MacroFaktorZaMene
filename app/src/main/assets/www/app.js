@@ -150,6 +150,8 @@ function searchLocal(q, limit) {
   if (!toks.length) return [];
   const rec = new Map(recentFoods(200).map((f, i) => [f.id, { f, i }]));
   const pool = [...S.foods, ...S.recipes.map(recipeFood), ...BASE];
+  const aiSeen = new Set();
+  for (const { f } of rec.values()) if (f.src === 'ai' && !aiSeen.has(norm(f.name))) { aiSeen.add(norm(f.name)); pool.push(f); }
   const out = [];
   for (const f of pool) {
     const hay = norm(f.name + ' ' + (f.brand || ''));
@@ -533,7 +535,7 @@ function openPicker(ctx) {
     title: pick ? (ctx.title || 'Dodaj sastojak') : MEALS[ctx.meal], full: true,
     body: '<div class="sbox"><input id="q" type="search" placeholder="Pretraži hranu ili proizvod…" autocomplete="off" enterkeyhint="search" aria-label="Pretraži hranu"></div>' +
       '<div class="qa"><button class="qbtn" data-s="scan">' + ICON.scan + '<span>Skeniraj barkod</span></button>' +
-      (pick ? '' : '<button class="qbtn" data-s="aiPhoto">' + ICON.cam + '<span>Slikaj obrok</span></button><button class="qbtn" data-s="aiText">' + ICON.text + '<span>Opiši obrok</span></button><button class="qbtn" data-s="quick">' + ICON.bolt + '<span>Brzi unos</span></button>') +
+      (pick ? '' : '<button class="qbtn" data-s="aiPhoto">' + ICON.cam + '<span>Slikaj obrok</span></button><button class="qbtn" data-s="aiText">' + ICON.edit + '<span>Upiši ručno</span></button><button class="qbtn" data-s="quick">' + ICON.bolt + '<span>Brzi unos</span></button>') +
       '<button class="qbtn" data-s="new">' + ICON.plus + '<span>Nova namirnica</span></button><button class="qbtn" data-s="code">' + ICON.scan + '<span>Upiši barkod</span></button></div><div id="res"></div>'
   });
   const q = $('#q', el), res = $('#res', el), title = $('.sh-head h2', el);
@@ -596,7 +598,7 @@ function openPicker(ctx) {
     quick: () => openQuick({ meal: ctx.meal, date: ctx.date, onAdded: () => { added++; title.textContent = MEALS[ctx.meal] + ' · dodano ' + added; } }),
     new: () => openFoodEditor(null, { name: q.value.trim(), after: f => choose(f) }),
     aiPhoto: () => openAIMeal(ctx, 'photo', onAdded),
-    aiText: () => openAIMeal(ctx, 'text', onAdded)
+    aiText: () => openAIMeal(ctx, 'list', onAdded)
   });
   function onAdded(n) { added += n || 1; title.textContent = MEALS[ctx.meal] + ' · dodano ' + added; }
   draw();
@@ -726,11 +728,14 @@ function choiceDlg(title, text, opts) {
 }
 
 /* ---------- Fotografije ---------- */
-function getPhoto(source) {
+// Obrok: 1024 px je dovoljno AI-ju i šalje se brže; deklaracija: 1280 px da se brojke dobro čitaju.
+const PHOTO_MEAL = 1024, PHOTO_LABEL = 1280;
+function getPhoto(source, max) {
+  max = max || PHOTO_LABEL;
   if (native && native.photo) {
     return new Promise(res => {
       window.__onPhoto = (b64, err) => { window.__onPhoto = null; if (err) toast(err); res(b64 || null); };
-      try { native.photo(source); } catch (e) { window.__onPhoto = null; res(null); }
+      try { native.photo(source + ':' + max); } catch (e) { window.__onPhoto = null; res(null); }
     });
   }
   return new Promise(res => {
@@ -738,27 +743,37 @@ function getPhoto(source) {
     if (source === 'camera') inp.setAttribute('capture', 'environment');
     inp.addEventListener('change', async () => {
       const f = inp.files && inp.files[0]; if (!f) { res(null); return; }
-      try { res(await downscale(f)); } catch (e) { toast('Slika se ne može otvoriti'); res(null); }
+      try { res(await downscale(f, max)); } catch (e) { toast('Slika se ne može otvoriti'); res(null); }
     });
     inp.click();
   });
 }
-async function downscale(file) {
+async function downscale(file, max) {
+  max = max || PHOTO_LABEL;
   const bmp = await createImageBitmap(file);
-  const k = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
   const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
   c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-  return c.toDataURL('image/jpeg', 0.82).split(',')[1];
+  return c.toDataURL('image/jpeg', max <= 1100 ? 0.78 : 0.85).split(',')[1];
 }
 
 /* ---------- AI (Google Gemini ili Claude, s korisnikovim ključem) ---------- */
-const GEMINI_MODELS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-3.5-flash', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-flash-latest', 'gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-3.1-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+const MODELS_V = 2; // kad se popis promijeni, zaboravi zapamćeni model
+// Razmišljanje modela je najveći dio čekanja, a za procjenu hrane ne treba. Za svaki model redom
+// probamo razine dok jednu ne prihvati; koja je prošla, pamti se.
+function thinkOpts(m) {
+  if (/2\.5-flash-lite/.test(m)) return [null];
+  if (/2\.5/.test(m)) return [{ thinkingBudget: 0 }, null];
+  return [{ thinkingLevel: 'minimal' }, { thinkingLevel: 'low' }, null];
+}
 const wait = ms => new Promise(r => setTimeout(r, ms));
 const busyStatus = st => st === 500 || st === 502 || st === 503 || st === 504 || st === 529;
 function aiCfg() {
   let c = {};
   try { c = JSON.parse(localStorage.getItem(AI_KEY) || '{}') || {}; } catch (e) { c = {}; }
-  return { provider: c.provider === 'claude' ? 'claude' : 'gemini', keys: Object.assign({ gemini: '', claude: '' }, c.keys || {}), claudeModel: c.claudeModel || 'claude-haiku-5-5', geminiModel: c.geminiModel || '' };
+  const fresh = c.mv === MODELS_V;
+  return { provider: c.provider === 'claude' ? 'claude' : 'gemini', keys: Object.assign({ gemini: '', claude: '' }, c.keys || {}), claudeModel: c.claudeModel || 'claude-haiku-5-5', geminiModel: fresh ? c.geminiModel || '' : '', think: fresh && c.think ? c.think : {}, mv: MODELS_V };
 }
 function aiKey(c) { c = c || aiCfg(); return (c.keys[c.provider] || '').trim(); }
 function setAiCfg(c) { try { localStorage.setItem(AI_KEY, JSON.stringify(c)); } catch (e) { toast('Ključ nije spremljen'); } }
@@ -799,7 +814,7 @@ async function aiCall(prompt, img, onStatus) {
     const body = JSON.stringify({ model: c.claudeModel, max_tokens: 2000, messages: [{ role: 'user', content }] });
     let r;
     for (let a = 0; a < 3; a++) {
-      r = await http('POST', 'https://api.anthropic.com/v1/messages', { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body, 120000);
+      r = await http('POST', 'https://api.anthropic.com/v1/messages', { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' }, body, 90000);
       if (!busyStatus(r.status) || a === 2) break;
       say('Claude je trenutno zauzet, pokušavam ponovno…'); await wait(2000 * (a + 1));
     }
@@ -809,22 +824,39 @@ async function aiCall(prompt, img, onStatus) {
   } else {
     const parts = [{ text: prompt }];
     if (img) parts.push({ inline_data: { mime_type: 'image/jpeg', data: img } });
-    const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.2, responseMimeType: 'application/json' } });
     const models = c.geminiModel ? [c.geminiModel].concat(GEMINI_MODELS.filter(m => m !== c.geminiModel)) : GEMINI_MODELS;
-    let last = null, onlyMissing = true;
+    let last = null, onlyMissing = true, slow = 0;
     for (const m of models) {
-      let r;
-      for (let a = 0; a < 2; a++) {
-        r = await http('POST', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { 'content-type': 'application/json', 'x-goog-api-key': key }, body, 120000);
-        if (!busyStatus(r.status) || a === 1) break;
-        say('Google AI je zauzet, pokušavam ponovno…'); await wait(1500);
+      const opts = thinkOpts(m);
+      let ti = Math.min(+c.think[m] || 0, opts.length - 1), r = null, a = 0;
+      for (;;) {
+        const gc = { temperature: 0.2, responseMimeType: 'application/json' };
+        if (opts[ti]) gc.thinkingConfig = opts[ti];
+        const body = JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: gc });
+        try {
+          r = await http('POST', 'https://generativelanguage.googleapis.com/v1beta/models/' + m + ':generateContent', { 'content-type': 'application/json', 'x-goog-api-key': key }, body, img ? 45000 : 30000);
+        } catch (e) {
+          if (!e || e.name !== 'AbortError') throw e;
+          r = null; break; // model predugo odgovara: probaj drugi
+        }
+        if (r.status === 400 && ti < opts.length - 1 && /think|budget/i.test(r.body)) { ti++; continue; }
+        if (busyStatus(r.status) && a < 1) { a++; say('Google AI je zauzet, pokušavam ponovno…'); await wait(1200); continue; }
+        break;
+      }
+      if (!r) {
+        last = { name: 'AbortError' }; onlyMissing = false;
+        if (++slow >= 2) break;
+        say('Model sporo odgovara, probam drugi…'); continue;
       }
       if (r.status === 200) {
         const j = JSON.parse(r.body); const cand = (j.candidates || [])[0];
         text = cand && cand.content ? (cand.content.parts || []).filter(x => !x.thought).map(x => x.text || '').join('') : '';
         if (!text) { const er = new Error('AI nije vratio odgovor' + (cand && cand.finishReason ? ' (' + cand.finishReason + ')' : '')); er.status = 200; throw er; }
+        let dirty = false;
+        if ((+c.think[m] || 0) !== ti) { c.think[m] = ti; dirty = true; }
         // Zapamti model samo ako prethodni uopće nisu dostupni (a ne samo trenutno zauzeti).
-        if (onlyMissing && c.geminiModel !== m) { c.geminiModel = m; setAiCfg(c); }
+        if (onlyMissing && c.geminiModel !== m) { c.geminiModel = m; dirty = true; }
+        if (dirty) setAiCfg(c);
         last = null; break;
       }
       last = aiErr(r.status, r.body);
@@ -895,15 +927,55 @@ function openAISetup(after) {
     }
   });
 }
+function cleanPer(o) {
+  const per = {};
+  for (const k of NUTR) { const v = num(o && o[k]); per[k] = isFinite(v) && v >= 0 ? v : 0; }
+  if (!per.kcal) per.kcal = per.p * 4 + per.c * 4 + per.f * 9;
+  per.sug = Math.min(per.sug, per.c); per.sat = Math.min(per.sat, per.f);
+  return per;
+}
+// Ručni popis: korisnik zna što i koliko je pojeo, AI samo da vrijednosti na 100 g.
+async function aiList(list, onStatus) {
+  const prompt = 'Ti si iskusan nutricionist i pomažeš u aplikaciji za praćenje prehrane. Korisnik je upisao što je pojeo, uglavnom s količinom u gramima (za pića ml ≈ g):\n' +
+    JSON.stringify(list.map((x, i) => ({ i, naziv: x.name.slice(0, 120), grami: x.g > 0 ? x.g : null }))) + '\n' +
+    'Za svaku stavku daj nutritivne vrijednosti NA 100 g te namirnice. ' + NUTR_HELP +
+    ' Koristi vrijednosti iz nutritivnih tablica i uobičajene proizvode u Hrvatskoj; ako je navedena marka, drži se njezine deklaracije. Ako iz naziva nije jasno je li namirnica sirova ili kuhana, pretpostavi stanje u kojem se obično jede (npr. riža i tjestenina kuhane, meso pečeno) i to napiši u nazivu u zagradi. Ako su grami null, procijeni uobičajenu količinu iz naziva (npr. „2 jaja” ≈ 110 g); inače vrati iste grame.\n' +
+    'Odgovori SAMO JSON objektom ovog oblika, bez ikakvog drugog teksta:\n' +
+    '{"items":[{"i":0,"name":"kratki naziv na hrvatskom","grams":150,"per100":{' + NUTR_JSON + '}}],"note":"jedna kratka rečenica o najvećoj nesigurnosti ili prazan tekst"}';
+  const j = await aiCall(prompt, null, onStatus);
+  const arr = Array.isArray(j.items) ? j.items : [];
+  return list.map((x, i) => {
+    const y = arr.find(z => z && +z.i === i) || (arr.length === list.length ? arr[i] : null);
+    if (!y || typeof y.per100 !== 'object' || !y.per100) return null;
+    const g = x.g > 0 ? x.g : num(y.grams);
+    if (!(g > 0)) return null;
+    return { name: String(y.name || x.name).slice(0, 80), grams: r1(g), per: cleanPer(y.per100) };
+  }).concat([j.note ? String(j.note).slice(0, 300) : '']);
+}
 function openAIMeal(ctx, mode, onAdded) {
-  if (!aiKey()) { openAISetup(() => openAIMeal(ctx, mode, onAdded)); return; }
   const photo = mode === 'photo';
+  if (photo && !aiKey()) { openAISetup(() => openAIMeal(ctx, mode, onAdded)); return; }
+  let list = !photo && mode !== 'text';
   let img = null, items = [], busy = false;
+  const rows = [];
+  const cache = new Map(); // isti naziv i grami ne idu AI-ju dvaput
+  const rowHTML = (r, i) => '<div class="lrow" data-r="' + i + '"><div class="lline">' +
+    '<input class="in ln" data-mn="' + i + '" value="' + esc(r.name) + '" placeholder="' + (i ? 'npr. riža kuhana' : 'npr. piletina prsa') + '" autocomplete="off" autocapitalize="sentences" enterkeyhint="next" aria-label="Namirnica">' +
+    '<input class="in lg" data-mg="' + i + '" value="' + esc(r.g) + '" inputmode="decimal" placeholder="g" enterkeyhint="next" aria-label="Grama">' +
+    '<button class="ib" data-s="rmRow" data-i="' + i + '" aria-label="Ukloni red">' + ICON.x + '</button></div>' +
+    '<div class="lsug" id="lsug' + i + '"></div><small class="ltag" id="ltag' + i + '"' + (r.food ? '' : ' hidden') + '>' + (r.food ? tagText(r) : '') + '</small></div>';
+  const tagText = r => 'iz baze · ' + f0(r.food.per.kcal) + ' kcal na 100 g' + (num(r.g) > 0 ? ' · ' + f0(macros(r.food.per, num(r.g)).kcal) + ' kcal' : '');
   const el = sheet({
-    title: (photo ? 'Slikaj obrok' : 'Opiši obrok') + ' · ' + MEALS[ctx.meal], full: true,
-    body: (photo ? '<div class="ph" id="ph"><span>Slikaj tanjur odozgo, tako da se vidi sve što ćeš pojesti.</span></div><div class="row2" style="margin-top:10px"><button class="btn" data-s="cam">' + ICON.cam + ' Kamera</button><button class="btn" data-s="gal">' + ICON.img + ' Galerija</button></div>' : '') +
-      '<label class="f" for="aiNote">' + (photo ? 'Dodatni opis (neobavezno)' : 'Što si pojeo ili popio?') + '</label><textarea class="in ta" id="aiNote" rows="3" placeholder="' + (photo ? 'npr. prženo na maslinovom ulju, pojeo sam pola riže' : 'npr. 2 jaja na oko, 2 šnite polubijelog kruha i kava s mlijekom') + '"></textarea>' +
-      '<button class="btn ' + (photo ? 'ghost' : 'pri') + ' wide" data-s="go" id="aiGo" style="margin-top:12px">' + ICON.spark + ' Analiziraj</button><div id="aiOut"></div>',
+    title: (photo ? 'Slikaj obrok' : 'Upiši ručno') + ' · ' + MEALS[ctx.meal], full: true,
+    body: (photo
+      ? '<div class="ph" id="ph"><span>Slikaj tanjur odozgo, tako da se vidi sve što ćeš pojesti.</span></div><div class="row2" style="margin-top:10px"><button class="btn" data-s="cam">' + ICON.cam + ' Kamera</button><button class="btn" data-s="gal">' + ICON.img + ' Galerija</button></div>' +
+        '<label class="f" for="aiNote">Dodatni opis (neobavezno)</label><textarea class="in ta" id="aiNote" rows="3" placeholder="npr. prženo na maslinovom ulju, pojeo sam pola riže"></textarea>'
+      : chipsHTML('mm', [['list', 'Namirnice i grami'], ['text', 'Slobodan opis']], list ? 'list' : 'text') +
+        '<div id="mList"' + (list ? '' : ' hidden') + '><div class="lhead"><span>Namirnica</span><span>Grama</span></div><div id="mRows"></div>' +
+        '<button class="btn ghost wide" data-s="addRow">' + ICON.plus + ' Dodaj namirnicu</button>' +
+        '<p class="info">Grame upiši ako si vagao. Ako ih ne znaš, ostavi prazno i napiši npr. „2 jaja”. Namirnice odabrane iz ponuđenih računaju se odmah, bez AI-ja.</p></div>' +
+        '<div id="mText"' + (list ? ' hidden' : '') + '><label class="f" for="aiNote">Što si pojeo ili popio?</label><textarea class="in ta" id="aiNote" rows="3" placeholder="npr. 2 jaja na oko, 2 šnite polubijelog kruha i kava s mlijekom"></textarea></div>') +
+      '<button class="btn ' + (photo ? 'ghost' : 'pri') + ' wide" data-s="go" id="aiGo" style="margin-top:12px">' + ICON.spark + (photo || !list ? ' Analiziraj' : ' Izračunaj') + '</button><div id="aiOut"></div>',
     foot: '<button class="btn pri" data-s="add" id="aiAdd" disabled>Dodaj u ' + MEALS[ctx.meal].toLowerCase() + '</button>'
   });
   const out = $('#aiOut', el), goBtn = $('#aiGo', el), addBtn = $('#aiAdd', el);
@@ -917,10 +989,16 @@ function openAIMeal(ctx, mode, onAdded) {
   }
   function draw(note) {
     if (!items.length) { out.innerHTML = '<p class="note">' + esc(note || 'AI nije prepoznao hranu. Pokušaj s jasnijom fotografijom ili dodaj opis.') + '</p>'; totals(); return; }
-    out.innerHTML = '<div class="sec">Procjena · provjeri i ispravi grame</div>' + items.map((x, i) =>
+    out.innerHTML = '<div class="sec">' + (photo ? 'Procjena · provjeri i ispravi grame' : 'Izračun · provjeri prije dodavanja') + '</div>' + items.map((x, i) =>
       '<div class="airow"><input type="checkbox" data-i="' + i + '"' + (x.on ? ' checked' : '') + ' aria-label="Uključi ' + esc(x.name) + '"><span class="nm"><input class="nmi" data-n="' + i + '" value="' + esc(x.name) + '" aria-label="Naziv"><small id="aik' + i + '">' + f0(x.kcal) + ' kcal · P ' + fg(x.p) + ' · UH ' + fg(x.c) + ' · M ' + fg(x.f) + '</small></span><input class="gi" inputmode="decimal" data-g="' + i + '" value="' + esc(fg(x.grams)) + '" aria-label="Grama"><span class="gu">g</span></div>').join('') +
       '<p class="info" id="aiTot"></p>' + (note ? '<p class="note">' + esc(note) + '</p>' : '');
     totals();
+    setTimeout(() => { try { out.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) { /* ignore */ } }, 60);
+  }
+  // Promjena popisa poništi stari izračun, da se ne doda nešto što više ne odgovara upisanom.
+  function stale() {
+    if (!items.length) return;
+    items = []; out.innerHTML = ''; addBtn.disabled = true; addBtn.textContent = 'Dodaj u ' + MEALS[ctx.meal].toLowerCase();
   }
   out.addEventListener('input', e => {
     const t = e.target;
@@ -931,37 +1009,152 @@ function openAIMeal(ctx, mode, onAdded) {
     if (t.dataset.n != null) items[+t.dataset.n].name = t.value.trim() || items[+t.dataset.n].name;
   });
   out.addEventListener('change', e => { const t = e.target; if (t.type === 'checkbox') { items[+t.dataset.i].on = t.checked; totals(); } });
+
+  /* --- Ručni popis --- */
+  const mRows = $('#mRows', el);
+  function drawRows() { if (mRows) mRows.innerHTML = rows.map(rowHTML).join(''); }
+  function addRow(focus) {
+    rows.push({ name: '', g: '', food: null, sugs: [] });
+    mRows.insertAdjacentHTML('beforeend', rowHTML(rows[rows.length - 1], rows.length - 1));
+    if (focus) $('[data-mn="' + (rows.length - 1) + '"]', el).focus();
+  }
+  function hideSugs(except) { $$('.lsug', el).forEach(x => { if (x.id !== 'lsug' + except && x.innerHTML) x.innerHTML = ''; }); }
+  function setTag(i) {
+    const r = rows[i], t = $('#ltag' + i, el); if (!t) return;
+    t.hidden = !r.food; t.textContent = r.food ? tagText(r) : '';
+  }
+  if (mRows) {
+    for (let i = 0; i < 2; i++) rows.push({ name: '', g: '', food: null, sugs: [] });
+    drawRows();
+    mRows.addEventListener('input', e => {
+      const t = e.target;
+      if (t.dataset.mn != null) {
+        const i = +t.dataset.mn, r = rows[i]; r.name = t.value; r.food = null; setTag(i); stale();
+        const v = t.value.trim();
+        r.sugs = v.length >= 2 ? searchLocal(v, 3) : [];
+        $('#lsug' + i, el).innerHTML = r.sugs.map((f, k) => '<button class="sugb" data-s="sug" data-i="' + i + '" data-k="' + k + '"><b>' + esc(f.name) + '</b><small>' + f0(f.per.kcal) + ' kcal/100 g' + (f.brand ? ' · ' + esc(f.brand) : '') + '</small></button>').join('');
+        if (i === rows.length - 1 && v) addRow(false);
+      }
+      if (t.dataset.mg != null) { rows[+t.dataset.mg].g = t.value.trim(); setTag(+t.dataset.mg); stale(); }
+    });
+    mRows.addEventListener('focusin', e => { const r = e.target.closest('.lrow'); hideSugs(r ? r.dataset.r : -1); });
+    mRows.addEventListener('keydown', e => {
+      if (e.key !== 'Enter') return;
+      const t = e.target; e.preventDefault();
+      if (t.dataset.mn != null) $('[data-mg="' + t.dataset.mn + '"]', el).focus();
+      else if (t.dataset.mg != null) { const nx = $('[data-mn="' + (+t.dataset.mg + 1) + '"]', el); if (nx) nx.focus(); else addRow(true); }
+    });
+    setTimeout(() => { const f = $('[data-mn="0"]', el); if (f && list) f.focus(); }, 320);
+  }
+  function pickSug(b) {
+    const i = +b.dataset.i, r = rows[i], f = r.sugs[+b.dataset.k]; if (!f) return;
+    r.food = f; r.name = f.name; r.sugs = [];
+    $('[data-mn="' + i + '"]', el).value = f.name;
+    const gi = $('[data-mg="' + i + '"]', el);
+    if (!num(r.g) && f.lastQty != null) { r.g = fg(r1(gramsFor(f, f.lastQty, f.lastUnit))); gi.value = r.g; }
+    $('#lsug' + i, el).innerHTML = ''; setTag(i); stale();
+    gi.focus(); gi.select && gi.select();
+  }
+  function rmRow(b) {
+    const i = +b.dataset.i;
+    rows.splice(i, 1); stale();
+    if (!rows.length || rows[rows.length - 1].name.trim()) rows.push({ name: '', g: '', food: null, sugs: [] });
+    drawRows();
+  }
+
   async function pick(src) {
-    const b = await getPhoto(src); if (!b) return;
+    const b = await getPhoto(src, PHOTO_MEAL); if (!b) return;
     img = b;
     $('#ph', el).innerHTML = '<img alt="Fotografija obroka" src="data:image/jpeg;base64,' + b + '">';
     goBtn.classList.add('pri'); goBtn.classList.remove('ghost');
     go();
   }
+  function startWait(label) {
+    out.innerHTML = '<p class="info" style="margin-top:14px"><span class="spin"></span><span id="aiStat">' + esc(label) + '</span> <span id="aiSec" class="mut"></span></p>';
+    const t0 = Date.now();
+    const iv = setInterval(() => { const x = $('#aiSec', el); if (!x) { clearInterval(iv); return; } x.textContent = Math.round((Date.now() - t0) / 1000) + ' s'; }, 1000);
+    return () => clearInterval(iv);
+  }
+  const onStat = t => { const x = $('#aiStat', el); if (x) x.textContent = t; };
+  async function goList() {
+    const filled = rows.filter(r => r.name.trim());
+    if (!filled.length) { toast('Upiši barem jednu namirnicu'); const f = $('[data-mn="0"]', el); if (f) f.focus(); return; }
+    const bad = filled.find(r => r.g && !(num(r.g) > 0));
+    if (bad) { toast('Grami za „' + bad.name.trim() + '” nisu broj'); return; }
+    hideSugs(-1);
+    const res = new Array(filled.length).fill(null), ask = [];
+    filled.forEach((r, i) => {
+      const g = num(r.g);
+      if (r.food) {
+        const gg = g > 0 ? g : ((r.food.units || [])[0] || {}).g || 100;
+        res[i] = Object.assign({ on: true, name: r.food.name, grams: r1(gg), per: r.food.per, food: r.food }, macros(r.food.per, gg));
+        return;
+      }
+      const key = norm(r.name) + '|' + (g > 0 ? g : '');
+      const hit = cache.get(key);
+      if (hit) res[i] = Object.assign({ on: true }, hit, macros(hit.per, hit.grams));
+      else ask.push({ i, key, name: r.name.trim(), g: g > 0 ? g : null });
+    });
+    let note = '';
+    if (ask.length) {
+      busy = true; goBtn.disabled = true;
+      const stop = startWait('AI računa vrijednosti…');
+      try {
+        const r = await aiList(ask, onStat);
+        note = r.pop();
+        const missed = [];
+        ask.forEach((a, k) => {
+          const x = r[k];
+          if (!x) { missed.push(a.name); return; }
+          cache.set(a.key, x);
+          res[a.i] = Object.assign({ on: true }, x, macros(x.per, x.grams));
+        });
+        if (missed.length) note = 'Nije izračunato: ' + missed.join(', ') + '. Pokušaj preciznijim nazivom.' + (note ? ' ' + note : '');
+      } catch (e) {
+        stop(); busy = false; goBtn.disabled = false;
+        out.innerHTML = '<p class="note">' + esc(aiErrMsg(e)) + '</p>' + (e && e.code === 'nokey' ? '' : '<button class="btn ghost wide" data-s="go">Pokušaj ponovno</button>');
+        if (e && e.code === 'nokey') openAISetup(() => go());
+        return;
+      }
+      stop(); busy = false; goBtn.disabled = false;
+    }
+    items = res.filter(Boolean);
+    draw(note);
+  }
   async function go() {
     if (busy) return;
+    if (list) { goList(); return; }
     const note = $('#aiNote', el).value.trim();
     if (photo && !img) { toast('Prvo slikaj ili odaberi fotografiju'); return; }
     if (!photo && note.length < 3) { toast('Opiši što si pojeo'); $('#aiNote', el).focus(); return; }
     busy = true; goBtn.disabled = true;
-    out.innerHTML = '<p class="info" style="margin-top:14px"><span class="spin"></span><span id="aiStat">AI analizira' + (photo ? ' fotografiju' : '') + '… obično 5 do 30 sekundi</span></p>';
+    const stop = startWait('AI analizira' + (photo ? ' fotografiju' : '') + '…');
     try {
-      const r = await aiMeal(img, note, t => { const x = $('#aiStat', el); if (x) x.textContent = t; });
+      const r = await aiMeal(img, note, onStat);
       items = r.items.map(x => Object.assign({ on: true }, x, { per: perOf(x) }));
       draw(r.note);
     } catch (e) {
       out.innerHTML = '<p class="note">' + esc(aiErrMsg(e)) + '</p>' + (e && e.code === 'nokey' ? '' : '<button class="btn ghost wide" data-s="go">Pokušaj ponovno</button>');
-      if (e && e.code === 'nokey') openAISetup();
+      if (e && e.code === 'nokey') openAISetup(() => go());
     }
-    busy = false; goBtn.disabled = false;
+    stop(); busy = false; goBtn.disabled = false;
   }
+  if (!photo) wireChips(el, (n, v) => {
+    if (n !== 'mm') return;
+    list = v === 'list';
+    $('#mList', el).hidden = !list; $('#mText', el).hidden = list;
+    goBtn.innerHTML = ICON.spark + (list ? ' Izračunaj' : ' Analiziraj');
+    items = []; out.innerHTML = ''; totals(); addBtn.textContent = 'Dodaj u ' + MEALS[ctx.meal].toLowerCase(); addBtn.disabled = true;
+  });
   onS(el, {
     cam: () => pick('camera'), gal: () => pick('gallery'), go,
+    addRow: () => { const last = rows[rows.length - 1]; if (last && !last.name.trim()) $('[data-mn="' + (rows.length - 1) + '"]', el).focus(); else addRow(true); },
+    rmRow, sug: pickSug,
     add: () => {
       const on = items.filter(x => x.on); if (!on.length) return;
       const dd = getDay(ctx.date, true);
       for (const x of on) {
-        const food = { id: 'ai:' + uid(), name: x.name, brand: '', src: 'ai', per: x.per, units: [] };
+        const food = x.food ? Object.assign({}, x.food, { name: x.name }) : { id: 'ai:' + uid(), name: x.name, brand: '', src: 'ai', per: x.per, units: [] };
         dd.entries.push(entryFrom(food, r1(x.grams), 'g', ctx.meal));
       }
       save(); closeSheet(el); render(); toast('Dodano stavki: ' + on.length);

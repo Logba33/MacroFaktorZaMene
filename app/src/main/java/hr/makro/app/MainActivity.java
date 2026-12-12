@@ -58,6 +58,9 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> fileCallback;
     private String pendingSave;
     private File photoFile;
+    /** Najdulja stranica i JPEG kvaliteta za trenutnu fotografiju (obrok manje, deklaracija oštrije). */
+    private volatile int photoMax = MAX_SIDE;
+    private volatile int photoQuality = 82;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -215,9 +218,25 @@ public class MainActivity extends Activity {
             }).start();
         }
 
-        /** Fotografija kamerom ili iz galerije; smanjena JPEG slika u base64 ide u window.__onPhoto(b64, greška). */
+        /**
+         * Fotografija kamerom ili iz galerije; smanjena JPEG slika u base64 ide u window.__onPhoto(b64, greška).
+         * source je "camera" ili "gallery", po želji s najduljom stranicom u pikselima, npr. "camera:1024".
+         */
         @JavascriptInterface
-        public void photo(final String source) {
+        public void photo(final String spec) {
+            String src = spec == null ? "camera" : spec;
+            int max = MAX_SIDE;
+            int c = src.indexOf(':');
+            if (c > 0) {
+                try {
+                    max = Math.max(512, Math.min(2048, Integer.parseInt(src.substring(c + 1).trim())));
+                } catch (NumberFormatException ignored) {
+                }
+                src = src.substring(0, c);
+            }
+            photoMax = max;
+            photoQuality = max <= 1100 ? 78 : 85;
+            final String source = src;
             runOnUiThread(() -> {
                 try {
                     if ("camera".equals(source)) {
@@ -264,9 +283,10 @@ public class MainActivity extends Activity {
                 try (InputStream is = openImage(uri, file)) {
                     BitmapFactory.decodeStream(is, null, bounds);
                 }
+                final int maxSide = photoMax, quality = photoQuality;
                 int longest = Math.max(bounds.outWidth, bounds.outHeight);
                 int sample = 1;
-                while (longest / (sample * 2) >= MAX_SIDE) sample *= 2;
+                while (longest / (sample * 2) >= maxSide) sample *= 2;
                 BitmapFactory.Options opts = new BitmapFactory.Options();
                 opts.inSampleSize = sample;
                 Bitmap bmp;
@@ -282,13 +302,13 @@ public class MainActivity extends Activity {
                     else if (o == ExifInterface.ORIENTATION_ROTATE_270) rotation = 270;
                 } catch (Exception ignored) {
                 }
-                float scale = Math.min(1f, (float) MAX_SIDE / Math.max(bmp.getWidth(), bmp.getHeight()));
+                float scale = Math.min(1f, (float) maxSide / Math.max(bmp.getWidth(), bmp.getHeight()));
                 Matrix m = new Matrix();
                 m.postScale(scale, scale);
                 if (rotation != 0) m.postRotate(rotation);
                 Bitmap out = Bitmap.createBitmap(bmp, 0, 0, bmp.getWidth(), bmp.getHeight(), m, true);
                 ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                out.compress(Bitmap.CompressFormat.JPEG, 82, bo);
+                out.compress(Bitmap.CompressFormat.JPEG, quality, bo);
                 js("__onPhoto", Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP), null);
             } catch (Exception e) {
                 js("__onPhoto", null, "Slika nije obrađena: " + e.getMessage());
